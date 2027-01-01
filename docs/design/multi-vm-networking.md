@@ -362,7 +362,9 @@ open through it waits out its own timeout after a resume.
 
 The cards after the first are attached last, so a VM with one has the layout it always had. The guest
 sees them change as it sees any device change: a session is refused without the cards it was saved with.
-`limina address` names each card's address, numbered, when there is more than one.
+`limina address` names each card's address, numbered, when there is more than one. Settings lists
+them as it does the disks. The first is turned off, not removed, and takes the others with it
+(`[network_off]`): each keeps its MAC for when it is back.
 
 Tried with Debian 13's own kernel (6.12): a NAT and a bridged card both lease, and both carry on with
 their addresses after a suspend and a resume; eight NAT cards each lease.

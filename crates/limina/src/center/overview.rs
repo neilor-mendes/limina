@@ -24,6 +24,7 @@ use super::cards::{self, Phase};
 use super::model::{Network, VmRow};
 use super::trouble::{Excerpt, Trouble};
 use super::view;
+use crate::runtime_ctl::GuestAddress;
 
 /// The title of the button that copies why a machine cannot be read.
 pub const COPY_ERROR: &str = "Copy Error";
@@ -82,6 +83,17 @@ pub fn cpu_figure(row: &VmRow) -> (String, String) {
     (value, format!("of the Mac · {vcpus}"))
 }
 
+/// The names of a machine's network cards after the first.
+const MORE_NETWORKS: [&str; crate::vmlib::schema::MAX_NETWORKS - 1] = [
+    "Network 2",
+    "Network 3",
+    "Network 4",
+    "Network 5",
+    "Network 6",
+    "Network 7",
+    "Network 8",
+];
+
 /// The configuration section: what the machine is, a row each.
 pub fn configuration(row: &VmRow) -> Vec<(&'static str, String)> {
     let mut rows = vec![(
@@ -107,6 +119,17 @@ pub fn configuration(row: &VmRow) -> Vec<(&'static str, String)> {
             other => cards::network_word(other),
         },
     ));
+    for ((network, address), name) in row.more_networks.iter().zip(MORE_NETWORKS) {
+        let word = cards::network_word(network);
+        rows.push((
+            name,
+            match address {
+                GuestAddress::None => word,
+                GuestAddress::At(ip) => format!("{word} · {ip}"),
+                GuestAddress::Failed(why) => format!("{word} · failed: {why}"),
+            },
+        ));
+    }
     rows.push(("Microphone", if row.mic { "On" } else { "Off" }.into()));
     rows
 }
@@ -616,6 +639,13 @@ mod tests {
         let headless = VmRow {
             windowed: false,
             network: Network::None,
+            more_networks: vec![
+                (Network::Shared, GuestAddress::None),
+                (
+                    Network::Bridged("en0".into()),
+                    GuestAddress::At("10.0.0.7".parse().unwrap()),
+                ),
+            ],
             disk_capacity: 0,
             disk_used: 0,
             mem_max_mib: 0,
@@ -626,6 +656,8 @@ mod tests {
         assert!(c.contains(&("Display", "Headless".into())));
         assert!(c.contains(&("Disk", "—".into())));
         assert!(c.contains(&("Network", "None".into())));
+        assert!(c.contains(&("Network 2", "Shared".into())));
+        assert!(c.contains(&("Network 3", "Bridged en0 · 10.0.0.7".into())));
     }
 
     #[test]

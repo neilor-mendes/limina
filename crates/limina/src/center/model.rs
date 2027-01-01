@@ -48,6 +48,8 @@ pub struct VmRow {
     pub mem_max_mib: u64,
     pub windowed: bool,
     pub network: Network,
+    /// The cards after the first, each with its address once it has one.
+    pub more_networks: Vec<(Network, GuestAddress)>,
     /// The disks' capacity and what they actually take on this Mac (they are sparse), bytes.
     pub disk_capacity: u64,
     pub disk_used: u64,
@@ -86,6 +88,7 @@ impl VmRow {
             mem_max_mib: 12 * 1024,
             windowed: true,
             network: Network::Shared,
+            more_networks: Vec::new(),
             disk_capacity: 64 << 30,
             disk_used: 41 << 30,
             since: None,
@@ -160,7 +163,8 @@ pub fn snapshot() -> Vec<VmRow> {
                             cpus: u32::from(cfg.hardware.cpus),
                             mem_max_mib: cfg.hardware.memory.max_mib().map_or(0, |m| m as u64),
                             windowed: cfg.display.window,
-                            network: network_of(&cfg),
+                            network: cfg.network().map_or(Network::None, network_of),
+                            more_networks: more_networks(&cfg, live.as_ref().filter(|_| running)),
                             disk_capacity: disk_bytes(&b, &cfg).0,
                             disk_used: disk_bytes(&b, &cfg).1,
                             since,
@@ -196,6 +200,7 @@ pub fn snapshot() -> Vec<VmRow> {
                             // Not the definition's to say: the run's.
                             windowed: live.as_ref().is_some_and(|i| i.windowed),
                             network: Network::None,
+                            more_networks: Vec::new(),
                             disk_capacity: 0,
                             disk_used: 0,
                             since,
@@ -358,14 +363,27 @@ fn blocking_reason(bundle: &bundle::VmBundle, cfg: &schema::VmConfig) -> Option<
         .map(|f| f.to_string())
 }
 
-fn network_of(cfg: &schema::VmConfig) -> Network {
-    match cfg.network() {
-        None => Network::None,
-        Some(n) if n.mode == schema::NetMode::Bridged => {
-            Network::Bridged(n.uplink.clone().unwrap_or_default())
-        }
-        Some(_) => Network::Shared,
+fn network_of(nic: &schema::NetworkEntry) -> Network {
+    match nic.mode {
+        schema::NetMode::Bridged => Network::Bridged(nic.uplink.clone().unwrap_or_default()),
+        schema::NetMode::Nat => Network::Shared,
     }
+}
+
+/// The network cards after the first, each with the address the supervisor says it has.
+fn more_networks(cfg: &schema::VmConfig, live: Option<&Info>) -> Vec<(Network, GuestAddress)> {
+    let addresses = live.map_or(&[][..], |i| &i.more_addresses);
+    cfg.networks_in_use()
+        .iter()
+        .skip(1)
+        .enumerate()
+        .map(|(i, nic)| {
+            (
+                network_of(nic),
+                addresses.get(i).cloned().unwrap_or_default(),
+            )
+        })
+        .collect()
 }
 
 /// The disks' capacity and what they take on disk (allocated blocks: images are sparse), bytes.
@@ -748,6 +766,34 @@ mod tests {
             ssh_line(&cfg, true, Some(&failed)).as_deref(),
             Some("network failed: vmnet_start_interface did not answer")
         );
+    }
+
+    #[test]
+    fn every_other_network_card_is_listed_with_its_address() {
+        let _guard = crate::vmlib::bundle::tests::env_lock();
+        let lib = crate::vmlib::bundle::tests::scratch_library("morenets");
+        let opts = crate::vmlib::bundle::tests::basic_opts("Nets");
+        let mut cfg = create(&opts, &lib).unwrap().load().unwrap();
+        std::fs::remove_dir_all(&lib).ok();
+        let mut lan = cfg.networks[0].clone();
+        lan.mode = schema::NetMode::Bridged;
+        lan.uplink = Some("en0".into());
+        cfg.networks.push(lan);
+        cfg.networks.push(cfg.networks[0].clone());
+        let at = GuestAddress::At("192.168.1.5".parse().unwrap());
+        let live = Info {
+            more_addresses: vec![at.clone()],
+            ..Info::default()
+        };
+        assert_eq!(
+            more_networks(&cfg, Some(&live)),
+            [
+                (Network::Bridged("en0".into()), at),
+                (Network::Shared, GuestAddress::None)
+            ]
+        );
+        cfg.network_off = Some(cfg.networks.remove(0));
+        assert!(more_networks(&cfg, None).is_empty());
     }
 
     #[test]

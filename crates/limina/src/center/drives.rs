@@ -30,14 +30,18 @@ pub enum Picture {
     Cd,
     /// A disk Save makes.
     New,
-    /// A disk or CD whose file is not there.
+    /// A disk or CD whose file is not there, or a card whose interface is not.
     Missing(Missing),
+    /// A network card that shares this Mac's connection, and one on a network this Mac is on.
+    Nat,
+    Bridged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Missing {
     Disk,
     Cd,
+    Nic,
 }
 
 /// How the words beside a drive's name read.
@@ -49,6 +53,8 @@ pub enum Tone {
     Bad,
     /// That the VM starts from this one.
     First,
+    /// How it is, with nothing to do about it.
+    Quiet,
 }
 
 /// What a row's button does; the number is the place of its disk, added disk or CD-ROM drive.

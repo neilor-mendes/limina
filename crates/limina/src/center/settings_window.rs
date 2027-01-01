@@ -39,6 +39,7 @@ use objc2_foundation::{
 use super::disks_view as dv;
 use super::drives;
 use super::model::VmRow;
+use super::nics::Nics;
 use super::settings::{self as s, Caps, DiskView, Form, NewDisk, NicChoice};
 use crate::vmlib::bundle::VmBundle;
 use crate::vmlib::runtime::MachineState;
@@ -88,9 +89,6 @@ const MIN_W: f64 = SIDEBAR_W + 24.0 + dv::LIST_W + 24.0;
 const LABEL_W: f64 = 130.0;
 const HELP_W: f64 = 400.0;
 
-/// The tag the Network popup's NAT item carries, so its action can tell it apart.
-const NAT_TAG: isize = 1;
-
 /// The controls, kept to read the form back and to enable/disable them as the VM's state and
 /// the other controls change.
 struct Controls {
@@ -106,8 +104,6 @@ struct Controls {
     notch: Retained<NSPopUpButton>,
     hold: Retained<NSPopUpButton>,
     metal: Retained<NSButton>,
-    network: Retained<NSPopUpButton>,
-    ssh: Retained<NSTextField>,
     tpm: Retained<NSButton>,
     tpm_reset: Retained<NSButton>,
     machine: Retained<NSPopUpButton>,
@@ -118,7 +114,6 @@ struct Controls {
     memory_lock: Retained<NSTextField>,
     granule_lock: Retained<NSTextField>,
     machine_lock: Retained<NSTextField>,
-    network_lock: Retained<NSTextField>,
     tpm_lock: Retained<NSTextField>,
     nested_lock: Retained<NSTextField>,
     short_steps_lock: Retained<NSTextField>,
@@ -126,6 +121,9 @@ struct Controls {
     /// Holds the notice and the list of drives, rebuilt as they and the VM's state change.
     drive_holder: Retained<NSStackView>,
     drive_add: Retained<NSButton>,
+    /// The same for the network cards.
+    nic_holder: Retained<NSStackView>,
+    nic_add: Retained<NSButton>,
 }
 
 /// What the controls were built from, needed to read them back.
@@ -133,7 +131,6 @@ struct Opened {
     cfg: VmConfig,
     /// [`s::fingerprint`] of what Save would have written as the window opened.
     baseline: String,
-    nic_choices: Vec<NicChoice>,
     resolutions: Vec<(u32, u32)>,
     cpu_values: Vec<u8>,
     /// The VM had a saved TPM state to reset.
@@ -173,6 +170,10 @@ pub struct SettingsIvars {
     order: RefCell<Vec<PathBuf>>,
     /// The keys of the rows as the list shows them now, top to bottom.
     shown: RefCell<Vec<PathBuf>>,
+    /// The network cards as they will be saved.
+    nics: RefCell<Nics>,
+    /// The sheet choosing a card's network, while it is up: its popup and its field report here.
+    nic_sheet: RefCell<Option<Rc<dv::NicSheet>>>,
     /// The sheet sizing a disk, while it is up: its slider and its field report here.
     size_sheet: RefCell<Option<Rc<dv::SizeSheet>>>,
     selected: Cell<usize>,
@@ -208,7 +209,12 @@ define_class!(
         // A text field changed: re-decide "edited", and check the value as it is typed.
         #[unsafe(method(controlTextDidChange:))]
         fn control_text_did_change(&self, _note: &NSNotification) {
-            // While a disk is being sized, the only field there is to type in is its sheet's.
+            // While a sheet is up, the only field there is to type in is the sheet's.
+            let nic_sheet = self.ivars().nic_sheet.borrow().clone();
+            if let Some(sheet) = nic_sheet {
+                sheet.show();
+                return;
+            }
             let sheet = self.ivars().size_sheet.borrow().clone();
             match sheet {
                 Some(sheet) => sheet.typed(),
@@ -355,6 +361,48 @@ define_class!(
             }
         }
 
+        #[unsafe(method(nicAddClicked:))]
+        fn nic_add_clicked(&self, _sender: &AnyObject) {
+            self.add_nic();
+        }
+
+        // Change: the tag is the card's place.
+        #[unsafe(method(nicChangeClicked:))]
+        fn nic_change_clicked(&self, sender: &AnyObject) {
+            // SAFETY: only NSButtons send this action, and `tag` is an NSControl property.
+            let tag: NSInteger = unsafe { msg_send![sender, tag] };
+            if let Ok(i) = usize::try_from(tag) {
+                self.change_nic(i);
+            }
+        }
+
+        // Remove, or Keep once removed: the tag is the card's place.
+        #[unsafe(method(nicRemoveClicked:))]
+        fn nic_remove_clicked(&self, sender: &AnyObject) {
+            // SAFETY: as for Change.
+            let tag: NSInteger = unsafe { msg_send![sender, tag] };
+            if let Ok(i) = usize::try_from(tag) {
+                self.ivars().nics.borrow_mut().remove(i);
+            }
+            self.update();
+        }
+
+        // Turn Off, or Turn On once off: the first card's, for the whole network.
+        #[unsafe(method(nicTurnClicked:))]
+        fn nic_turn_clicked(&self, _sender: &AnyObject) {
+            self.ivars().nics.borrow_mut().turn_over();
+            self.update();
+        }
+
+        // The sheet's popup.
+        #[unsafe(method(nicSheetChanged:))]
+        fn nic_sheet_changed(&self, _sender: &AnyObject) {
+            let sheet = self.ivars().nic_sheet.borrow().clone();
+            if let Some(sheet) = sheet {
+                sheet.show();
+            }
+        }
+
         // Detach, or Keep once detached: the tag is the disk's place.
         #[unsafe(method(diskDetachClicked:))]
         fn disk_detach_clicked(&self, sender: &AnyObject) {
@@ -424,6 +472,8 @@ impl SettingsWindow {
             sizes: RefCell::new(Vec::new()),
             order: RefCell::new(Vec::new()),
             shown: RefCell::new(Vec::new()),
+            nics: RefCell::new(Nics::default()),
+            nic_sheet: RefCell::new(None),
             size_sheet: RefCell::new(None),
             selected: Cell::new(PROCESSORS),
             closed: Cell::new(false),
@@ -499,8 +549,7 @@ impl SettingsWindow {
             );
             c.memory
                 .setStringValue(&NSString::from_str(&o.cfg.hardware.memory.0));
-            c.network
-                .selectItemAtIndex(s::nic_index(o.cfg.network(), &o.nic_choices));
+            iv.nics.borrow_mut().as_saved(&o.cfg);
             c.tpm.setState(if o.cfg.hardware.tpm {
                 NSControlStateValueOn
             } else {
@@ -787,15 +836,14 @@ impl SettingsWindow {
         }
         iv.tpm_reset_armed.set(false);
 
-        let uplinks = crate::uplinks::bridgeable();
-        let nic_choices = s::nic_choices(cfg.network(), &uplinks);
+        *iv.nics.borrow_mut() = Nics::of(&cfg, crate::uplinks::bridgeable());
         let resolutions = s::resolution_choices(cfg.display.resolution);
         let max_cpus = s::host_cpus().max(cfg.hardware.cpus).max(1);
         let cpu_values: Vec<u8> = (1..=max_cpus).collect();
         let tpm_has_state = iv.bundle.tpm_state().exists();
         iv.seen.forget();
         let disks = DiskView::of(&iv.bundle, &cfg);
-        let form = Form::from_config(&cfg, &nic_choices);
+        let form = Form::from_config(&cfg, &s::nic_choices(cfg.network(), &[]));
         *iv.cdroms.borrow_mut() = form.cdroms.clone();
         *iv.detached.borrow_mut() = vec![false; disks.len()];
         *iv.sizes.borrow_mut() = disks.iter().map(DiskView::size_text).collect();
@@ -803,8 +851,7 @@ impl SettingsWindow {
         *iv.order.borrow_mut() = form.order.clone();
 
         let mut built = SectionBuilder::new(self, mtm);
-        let (sections, controls) =
-            built.build(&cfg, &form, &nic_choices, &resolutions, &cpu_values);
+        let (sections, controls) = built.build(&cfg, &form, &resolutions, &cpu_values);
 
         if let Some(pane) = iv.pane.borrow().as_ref() {
             for old in iv.sections.borrow().iter() {
@@ -829,7 +876,6 @@ impl SettingsWindow {
         *iv.opened.borrow_mut() = Some(Opened {
             cfg,
             baseline: String::new(),
-            nic_choices,
             resolutions,
             cpu_values,
             tpm_has_state,
@@ -886,11 +932,7 @@ impl SettingsWindow {
                 DisplayResolution::Fixed(w, h)
             }
         };
-        let nic = o
-            .nic_choices
-            .get(pick(&c.network))
-            .cloned()
-            .unwrap_or(NicChoice::None);
+        let nics = self.ivars().nics.borrow();
         let current_hold = o.cfg.display.edge_resistance;
         Some(Form {
             name: c.name.stringValue().to_string(),
@@ -905,8 +947,9 @@ impl SettingsWindow {
             nested: c.nested.state() == NSControlStateValueOn,
             short_steps: c.short_steps.state() == NSControlStateValueOn,
             tpm: c.tpm.state() == NSControlStateValueOn,
-            nic,
-            ssh_port: c.ssh.stringValue().to_string(),
+            nic: nics.first(),
+            more_nics: nics.more(),
+            ssh_port: nics.port().to_string(),
             resolution,
             notch: s::notch_from_index(c.notch.indexOfSelectedItem()),
             edge_hold: s::hold_from_index(c.hold.indexOfSelectedItem(), current_hold),
@@ -975,7 +1018,7 @@ impl SettingsWindow {
             let live = !running;
             // What the session of a suspended VM was saved with stays as it is.
             let may = |key| live && crate::vmlib::rules::may_change(key, suspended);
-            let by_key: [(&NSControl, &str); 13] = [
+            let by_key: [(&NSControl, &str); 12] = [
                 (&c.name, "identity.name"),
                 (&c.colour, "identity.colour"),
                 (&c.cpu_reclaim, "hardware.cpu_reclaim"),
@@ -984,7 +1027,6 @@ impl SettingsWindow {
                 (&c.memory, "hardware.memory"),
                 (&c.granule, "hardware.ipa_granule"),
                 (&c.machine, "hardware.machine"),
-                (&c.network, "network.mac"),
                 (&c.tpm, "hardware.tpm"),
                 (&c.display, "display.resolution"),
                 (&c.notch, "display.notch"),
@@ -1003,10 +1045,6 @@ impl SettingsWindow {
                 may("display.resolution")
                     && c.display.indexOfSelectedItem() == s::DISPLAY_FIXED_INDEX,
             );
-            c.ssh.setEnabled(
-                may("network.ssh_port")
-                    && c.network.selectedItem().is_some_and(|i| i.tag() == NAT_TAG),
-            );
             c.tpm_reset
                 .setEnabled(may("hardware.tpm") && !armed && o.tpm_has_state);
             c.tpm_reset.setTitle(&NSString::from_str(if armed {
@@ -1022,7 +1060,6 @@ impl SettingsWindow {
                 (&c.display, s::DISPLAY_ABOUT),
                 (&c.notch, s::NOTCH_ABOUT),
                 (&c.hold, s::HOLD_ABOUT),
-                (&c.network, s::NETWORK_ABOUT),
                 (&c.machine, s::MACHINE_ABOUT),
             ] {
                 let tip = match p.selectedItem().and_then(|i| i.toolTip()) {
@@ -1035,7 +1072,6 @@ impl SettingsWindow {
             c.memory_lock.setHidden(!suspended);
             c.granule_lock.setHidden(!suspended);
             c.machine_lock.setHidden(!suspended);
-            c.network_lock.setHidden(!suspended);
             c.tpm_lock.setHidden(!suspended);
             c.nested_lock
                 .setHidden(!suspended || !iv.caps.nested_supported);
@@ -1048,9 +1084,9 @@ impl SettingsWindow {
                 c.drive_holder.removeView(&view);
             }
             let mtm = self.mtm();
-            if let Some((strong, rest)) = disks_notice(iv.state.get()) {
+            if let Some((strong, rest)) = list_notice(iv.state.get(), "disks") {
                 c.drive_holder
-                    .addView_inGravity(&dv::notice(mtm, strong, rest), NSStackViewGravity::Top);
+                    .addView_inGravity(&dv::notice(mtm, strong, &rest), NSStackViewGravity::Top);
             }
             let rows = drives::rows(
                 &drives::Drives {
@@ -1070,6 +1106,29 @@ impl SettingsWindow {
             let locked = !(disks_open && cdroms_open);
             c.drive_holder.addView_inGravity(
                 &dv::list(mtm, self.as_ref(), &rows, locked),
+                NSStackViewGravity::Top,
+            );
+
+            let nics = iv.nics.borrow();
+            let nics_open = may("network.mac");
+            c.nic_add.setHidden(!nics_open);
+            c.nic_add.setEnabled(nics.full().is_none());
+            c.nic_add.setToolTip(Some(&NSString::from_str(
+                nics.full().unwrap_or(dv::NIC_ADD_ABOUT),
+            )));
+            for view in c.nic_holder.views().iter() {
+                c.nic_holder.removeView(&view);
+            }
+            let rows = nics.rows(nics_open, may("network.ssh_port"));
+            if let Some((strong, mut rest)) = list_notice(iv.state.get(), "network cards") {
+                if rows.iter().any(|r| !r.acts.is_empty()) {
+                    rest = "Shut it down to change more than its SSH port.".into();
+                }
+                c.nic_holder
+                    .addView_inGravity(&dv::notice(mtm, strong, &rest), NSStackViewGravity::Top);
+            }
+            c.nic_holder.addView_inGravity(
+                &dv::nic_list(mtm, self.as_ref(), &rows, !nics_open),
                 NSStackViewGravity::Top,
             );
         }
@@ -1335,7 +1394,82 @@ impl SettingsWindow {
         }
     }
 
-    /// Run a size sheet on the window; `Some(GB)` when it was taken.
+    /// Add a network card: ask which kind, then for the interface where there is a choice.
+    fn add_nic(&self) {
+        let mtm = self.mtm();
+        let Some(window) = self.window() else {
+            return;
+        };
+        let bridges = self.ivars().nics.borrow().bridges();
+        let choice = match dv::run(mtm, &window, &dv::nic_add_sheet(mtm, self.as_ref())) {
+            dv::ADD_NAT => NicChoice::Nat,
+            dv::ADD_BRIDGED if bridges.is_empty() => {
+                alert(
+                    mtm,
+                    "There is no network to bridge onto",
+                    "macOS offers no interface for it now. Connect this Mac to a network and open \
+                     Settings again.",
+                );
+                return;
+            }
+            dv::ADD_BRIDGED => {
+                let sheet = dv::NicSheet::new(
+                    mtm,
+                    self.as_ref(),
+                    "Bridged network card",
+                    "Add",
+                    bridges,
+                    0,
+                    None,
+                    false,
+                );
+                match self.run_nic_sheet(sheet) {
+                    Some((choice, _)) => choice,
+                    None => return,
+                }
+            }
+            _ => return,
+        };
+        self.ivars().nics.borrow_mut().add(choice);
+        self.update();
+    }
+
+    /// Change: ask what network card `i` is on, and the first one's SSH port.
+    fn change_nic(&self, i: usize) {
+        let iv = self.ivars();
+        let sheet = {
+            let nics = iv.nics.borrow();
+            let (choices, at) = nics.choices(Some(i));
+            dv::NicSheet::new(
+                self.mtm(),
+                self.as_ref(),
+                &format!("Network card {}", i + 1),
+                "Change",
+                choices,
+                at,
+                (i == 0).then(|| nics.port()),
+                iv.state.get() == MachineState::Suspended,
+            )
+        };
+        if let Some((choice, port)) = self.run_nic_sheet(sheet) {
+            iv.nics.borrow_mut().change(i, choice, port);
+            self.update();
+        }
+    }
+
+    fn run_nic_sheet(&self, sheet: dv::NicSheet) -> Option<(NicChoice, Option<String>)> {
+        let window = self.window()?;
+        if let Some(port) = &sheet.port {
+            // SAFETY: this window implements the protocol and outlives the sheet.
+            unsafe { port.setDelegate(Some(ProtocolObject::from_ref(self))) };
+        }
+        let sheet = Rc::new(sheet);
+        *self.ivars().nic_sheet.borrow_mut() = Some(sheet.clone());
+        let code = dv::run(self.mtm(), &window, &sheet.window);
+        *self.ivars().nic_sheet.borrow_mut() = None;
+        (code == dv::OK).then(|| sheet.chosen()).flatten()
+    }
+
     /// Move the drive at place `from` in the list to place `to`.
     fn move_drive(&self, from: usize, to: usize) {
         // From here the order is the list as it stands, every row named.
@@ -1344,6 +1478,7 @@ impl SettingsWindow {
         self.update();
     }
 
+    /// Run a size sheet on the window; `Some(GB)` when it was taken.
     fn run_size_sheet(&self, sheet: dv::SizeSheet) -> Option<u64> {
         let window = self.window()?;
         // SAFETY: this window implements the protocol and outlives the sheet.
@@ -1539,7 +1674,6 @@ impl<'a> SectionBuilder<'a> {
         &mut self,
         cfg: &VmConfig,
         form: &Form,
-        nic_choices: &[NicChoice],
         resolutions: &[(u32, u32)],
         cpu_values: &[u8],
     ) -> (Vec<Retained<NSView>>, Controls) {
@@ -1741,59 +1875,24 @@ impl<'a> SectionBuilder<'a> {
         };
         self.row(&pages[DISPLAY], "GPU", &[&metal], metal_help, None);
 
-        // Network.
-        let nic_titles: Vec<String> = nic_choices.iter().map(NicChoice::title).collect();
-        let nic_tips: Vec<String> = nic_choices.iter().map(NicChoice::tip).collect();
-        let network = self.popup(
-            &nic_titles.iter().map(String::as_str).collect::<Vec<_>>(),
-            &nic_tips.iter().map(String::as_str).collect::<Vec<_>>(),
-            s::nic_index(cfg.network(), nic_choices),
-        );
-        for (i, choice) in nic_choices.iter().enumerate() {
-            if let Some(item) = network.itemAtIndex(i as isize) {
-                item.setTag(if *choice == NicChoice::Nat {
-                    NAT_TAG
-                } else {
-                    0
-                });
-            }
-        }
-        let network_lock = lock_note(mtm, "Locked while the VM is suspended.");
-        self.row(
-            &pages[NETWORK],
-            "Network",
-            &[&network],
-            "How the guest reaches the network.",
-            Some(&network_lock),
-        );
-        let ssh = self.field(&form.ssh_port, 70.0);
-        ssh.setToolTip(Some(&NSString::from_str(
-            "A running VM's forward can also be moved from the control center until it stops.",
-        )));
-        let ssh_note = small_label(mtm, "0 = automatic");
-        self.row(
-            &pages[NETWORK],
-            "SSH port",
-            &[&ssh, &ssh_note],
-            "The port on this Mac forwarded to the guest's SSH, with NAT.",
-            None,
-        );
-
-        // Disks: the list is drawn by `update`, from the drives and the VM's state.
+        // Network and Disks: each list is drawn by `update`, from what is in it and the VM's state.
+        let nic_holder = vstack(mtm, 12.0);
+        pages[NETWORK].addView_inGravity(&nic_holder, NSStackViewGravity::Top);
+        let nic_add = dv::nic_add_button(mtm, self.owner.as_ref());
         let drive_holder = vstack(mtm, 12.0);
         pages[DISKS].addView_inGravity(&drive_holder, NSStackViewGravity::Top);
-        // On the title's line, at the list's right edge.
         let drive_add = dv::add_button(mtm, self.owner.as_ref());
-        drive_add.setTranslatesAutoresizingMaskIntoConstraints(false);
-        pages[DISKS].addSubview(&drive_add);
-        NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
-            drive_add
-                .topAnchor()
-                .constraintEqualToAnchor_constant(&pages[DISKS].topAnchor(), 20.0),
-            drive_add
-                .trailingAnchor()
-                .constraintEqualToAnchor_constant(&pages[DISKS].leadingAnchor(), 24.0 + dv::LIST_W),
-        ]));
+        // On the title's line, at the list's right edge.
+        for (page, add) in [(&pages[NETWORK], &nic_add), (&pages[DISKS], &drive_add)] {
+            add.setTranslatesAutoresizingMaskIntoConstraints(false);
+            page.addSubview(add);
+            NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+                add.topAnchor()
+                    .constraintEqualToAnchor_constant(&page.topAnchor(), 20.0),
+                add.trailingAnchor()
+                    .constraintEqualToAnchor_constant(&page.leadingAnchor(), 24.0 + dv::LIST_W),
+            ]));
+        }
 
         // Security.
         let tpm = self.checkbox("Enabled", form.tpm);
@@ -1900,8 +1999,6 @@ impl<'a> SectionBuilder<'a> {
             notch,
             hold,
             metal,
-            network,
-            ssh,
             tpm,
             tpm_reset,
             machine,
@@ -1911,13 +2008,14 @@ impl<'a> SectionBuilder<'a> {
             memory_lock,
             granule_lock,
             machine_lock,
-            network_lock,
             tpm_lock,
             nested_lock,
             short_steps_lock,
             display_lock,
             drive_holder,
             drive_add,
+            nic_holder,
+            nic_add,
         };
         (views, controls)
     }
@@ -2134,21 +2232,18 @@ fn swatch(i: usize) -> Option<Retained<objc2_app_kit::NSImage>> {
     )
 }
 
-/// What the Disks section says over its list while the VM's drives cannot be changed: what the
-/// VM is doing, and what to do about it. `None` for one that is stopped.
-fn disks_notice(state: MachineState) -> Option<(&'static str, &'static str)> {
+/// What the Disks and Network sections say over their lists while what is in them cannot be
+/// changed: what the VM is doing, and what to do about it. `None` for one that is stopped.
+fn list_notice(state: MachineState, what: &str) -> Option<(&'static str, String)> {
+    let shut = format!("Shut it down to change its {what}.");
     match state {
         MachineState::Stopped => None,
-        MachineState::Suspended | MachineState::Parked { .. } => {
-            Some(("Suspended.", "Shut it down to change its disks."))
-        }
+        MachineState::Suspended | MachineState::Parked { .. } => Some(("Suspended.", shut)),
         MachineState::Stopping { .. } => Some((
             "Shutting down.",
-            "Its disks can be changed once it has stopped.",
+            format!("Its {what} can be changed once it has stopped."),
         )),
-        MachineState::Running { .. } | MachineState::Paused { .. } => {
-            Some(("Running.", "Shut it down to change its disks."))
-        }
+        MachineState::Running { .. } | MachineState::Paused { .. } => Some(("Running.", shut)),
     }
 }
 
@@ -2248,17 +2343,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_disks_notice_is_one_line_for_a_vm_that_cannot_be_changed() {
-        assert_eq!(disks_notice(MachineState::Stopped), None);
+    fn a_lists_notice_is_one_line_for_a_vm_that_cannot_be_changed() {
+        assert_eq!(list_notice(MachineState::Stopped, "disks"), None);
         for state in [MachineState::Suspended, MachineState::Parked { pid: 1 }] {
-            assert_eq!(disks_notice(state).unwrap().0, "Suspended.");
+            assert_eq!(list_notice(state, "disks").unwrap().0, "Suspended.");
         }
         assert_eq!(
-            disks_notice(MachineState::Running { pid: 1 }),
-            Some(("Running.", "Shut it down to change its disks."))
+            list_notice(MachineState::Running { pid: 1 }, "network cards"),
+            Some((
+                "Running.",
+                "Shut it down to change its network cards.".to_string()
+            ))
         );
         assert_eq!(
-            disks_notice(MachineState::Stopping { pid: 1 }).unwrap().0,
+            list_notice(MachineState::Stopping { pid: 1 }, "disks")
+                .unwrap()
+                .0,
             "Shutting down."
         );
     }

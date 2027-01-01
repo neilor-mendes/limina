@@ -372,26 +372,37 @@ firmware is something the machine did not reach before, so its first start asks 
 firmware is added it cannot start: Start is disabled and the card's second line, in red, says
 "Cannot start: a headless VM needs an explicit boot.firmware…", as `limina check` does.
 
-**C7. Network.** Pin an SSH port and Save, then Network ▸ None and Save: in `vm.toml` the
-`[[network]]` section becomes `[network_off]`, the SSH port field is disabled and still shows the
-port, and the card says "no network". Started, the supervisor log has no `virtio-net`
-line and no `guest SSH forward ready`. Back to NAT: the card says shared network, the MAC and
-the SSH port in `vm.toml` are the ones it had before, `[network_off]` is gone, and SSH answers on
-that port.
+**C7. Network.** The page has one card with a row per network card, like Disks: a picture (a socket;
+with an arrow when bridged), NAT or Bridged, and under it the interface, the SSH port (the first,
+on NAT) and the MAC. With more than one, each has its number, and under the list: "Only 1 can have
+the SSH port. Turning it off turns them all off." Change on the first, pin an SSH port (70000 greys out
+the sheet's Change and says why) and Save, then Turn Off: the row says "Turns off when you save" and Add… is
+greyed out. Save: in `vm.toml` the `[[network]]` section becomes `[network_off]`, the row says "Off"
+and has one button, Turn On, and the card says "no network". Started, the supervisor log has no
+`virtio-net` line and no `guest SSH forward ready`. Turn On and Save: the card says shared network, the
+MAC and the SSH port in `vm.toml` are the ones it had before, `[network_off]` is gone, and SSH answers
+on that port.
+Add… asks NAT or Bridged, and for a bridged one which interface. Added and saved, `vm.toml` has another
+`[[network]]` with a MAC of its own, the guest has another interface, and the machine's Overview has
+a "Network 2" line, with its address while it runs; `limina address` numbers them. A bridged one is asked
+about at the next start. Remove on the second of three, then Keep, then Remove and Save: that
+one is gone and the third keeps its MAC. At eight cards Add… is greyed out and its tooltip says why.
 
-**C8. SSH.** Pin the SSH port in Settings (Network ▸ SSH port): Copy SSH Command is enabled while
+**C8. SSH.** Pin the SSH port in Settings (Network ▸ Change on the first card): Copy SSH Command is enabled while
 the machine is stopped. Running, Edit ▸ Copy SSH Command (⌥⌘C) puts `ssh -p N 127.0.0.1` on the
 pasteboard (`pbpaste`), and that port answers SSH for `claude@`. Move SSH… (an alert with the port in
 a field) to another port: `limina ssh-port "<name>"` prints it, the copied command follows, and the
 old port refuses connections.
 
 **C9. Settings while suspended.** A saved session pins the hardware it was saved with. On a
-suspended machine Virtual CPUs, Memory, Memory pages, Machine, Network, the TPM (Enabled and
+suspended machine Virtual CPUs, Memory, Memory pages, Machine, the TPM (Enabled and
 Reset TPM…), Nested VMs (on an M3 or later), Sound and the whole Display page (Resolution, Fixed size, Notch, Edge hold, Metal transport)
 are disabled, each page with "Locked while the VM is suspended", and show the saved values;
 the name, the reclaim settings and the SSH port can still change, and Resume afterwards restores the session (marker check). With a TPM reset armed and
 not yet saved (Save carries it out at once), starting the machine disarms it and `tpm.state` survives (a stopped machine cannot be suspended, so
 the suspend half of that rule has no UI path).
+On the Network page the first card, on NAT, has Change, whose sheet takes only the SSH port; the others have
+no buttons and Add… is gone. Edits to the cards made before the suspend are dropped.
 The Disks page has one notice over its list instead: "Suspended. Shut it down to change its
 disks." (a running machine reads "Running.", one on its way down "Shutting down."). Its rows are
 dimmed and have no buttons, Add… is gone, and they show the saved disks and drives. Edits made to

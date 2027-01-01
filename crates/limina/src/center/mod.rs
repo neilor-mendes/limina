@@ -28,6 +28,7 @@ mod layout;
 mod live;
 mod menus;
 mod model;
+mod nics;
 mod overview;
 mod resources;
 mod settings;

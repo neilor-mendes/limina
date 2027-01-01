@@ -142,6 +142,7 @@ struct CardShape {
     phase: Phase,
     config: [String; 2],
     ssh: Option<String>,
+    more_networks: Vec<(super::model::Network, crate::runtime_ctl::GuestAddress)>,
     since: Option<i64>,
     /// The picture, and when a saved frame was written: it can land after the card is drawn.
     /// A running machine's live picture is renewed in place, so its time is left out.
@@ -1751,6 +1752,7 @@ impl CenterController {
                     phase: self.phase(r),
                     config: cards::config_lines(r),
                     ssh: r.ssh.clone(),
+                    more_networks: r.more_networks.clone(),
                     since: r.since,
                     frame: r.thumbnail.as_ref().map(|p| {
                         let stamp = (!r.state.has_guest())

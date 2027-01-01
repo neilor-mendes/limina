@@ -37,7 +37,10 @@ pub struct Form {
     pub nested: bool,
     pub short_steps: bool,
     pub tpm: bool,
+    /// The first network card.
     pub nic: NicChoice,
+    /// The cards after it, as Save leaves them: one that is not named here is removed.
+    pub more_nics: Vec<MoreNic>,
     /// As typed; 0 picks a free port at each start.
     pub ssh_port: String,
     pub resolution: DisplayResolution,
@@ -59,6 +62,14 @@ pub struct Form {
     /// ([`crate::vmlib::start_order`]). A drive left out follows those named, so empty is the
     /// usual order, in which a disk added here still comes before the CD-ROMs.
     pub order: Vec<PathBuf>,
+}
+
+/// A network card after the first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoreNic {
+    /// Its place among those in `vm.toml`, not counting the first; `None` for a new one.
+    pub from: Option<usize>,
+    pub choice: NicChoice,
 }
 
 /// A disk the Disks section attaches.
@@ -143,6 +154,18 @@ impl Form {
             short_steps: cfg.hardware.snd_short_steps,
             tpm: cfg.hardware.tpm,
             nic,
+            more_nics: more_entries(cfg)
+                .iter()
+                .enumerate()
+                .map(|(i, n)| {
+                    let choices = self::nic_choices(Some(n), &[]);
+                    let at = nic_index(Some(n), &choices) as usize;
+                    MoreNic {
+                        from: Some(i),
+                        choice: choices.get(at).cloned().unwrap_or(NicChoice::Nat),
+                    }
+                })
+                .collect(),
             ssh_port: cfg
                 .network()
                 .or(cfg.network_off.as_ref())
@@ -291,6 +314,7 @@ impl Form {
             .collect();
         crate::vmlib::start_order::set(&mut cfg, &self.order);
         apply_nic(&mut cfg, self.nic.clone(), ssh_port);
+        apply_more_nics(&mut cfg, base, &self.more_nics)?;
         if caps.suspended {
             return crate::vmlib::rules::keep(base, &cfg);
         }
@@ -772,9 +796,6 @@ pub enum NicChoice {
     BridgedUnset,
 }
 
-/// What the network setting is, for the control's tooltip.
-pub const NETWORK_ABOUT: &str = "How the guest reaches the network.";
-
 impl NicChoice {
     pub fn title(&self) -> String {
         match self {
@@ -844,6 +865,65 @@ pub fn nic_index(current: Option<&NetworkEntry>, choices: &[NicChoice]) -> isize
         }),
     };
     found.unwrap_or(1) as isize
+}
+
+/// The network cards after the first, whether the network is on or off.
+fn more_entries(cfg: &VmConfig) -> &[NetworkEntry] {
+    match cfg.network_off {
+        Some(_) => &cfg.networks,
+        None => cfg.networks.get(1..).unwrap_or_default(),
+    }
+}
+
+/// Set the cards after the first to `more`, which names those of `base` by their place. One that
+/// stays keeps its MAC; a new one gets one no other card of this VM has.
+fn apply_more_nics(cfg: &mut VmConfig, base: &VmConfig, more: &[MoreNic]) -> anyhow::Result<()> {
+    let first = match cfg.network_off {
+        Some(_) => None,
+        None => cfg.networks.first().cloned(),
+    };
+    let had = more_entries(base);
+    anyhow::ensure!(
+        more.len() <= had.len() || more.len() < schema::MAX_NETWORKS,
+        "A machine can have {} network cards at most.",
+        schema::MAX_NETWORKS
+    );
+    let mut taken: Vec<String> = first
+        .iter()
+        .chain(&cfg.network_off)
+        .chain(had)
+        .map(|n| n.mac.to_lowercase())
+        .collect();
+    let mut out: Vec<NetworkEntry> = first.into_iter().collect();
+    for nic in more {
+        let mut entry = match nic.from {
+            Some(i) => match had.get(i) {
+                Some(entry) => entry.clone(),
+                None => continue,
+            },
+            None => {
+                let mac = (2..)
+                    .map(|n| schema::mac_for_uuid(&format!("{}/{n}", cfg.identity.uuid)))
+                    .find(|mac| !taken.contains(&mac.to_lowercase()))
+                    .expect("there are more MACs than cards");
+                taken.push(mac.to_lowercase());
+                NetworkEntry {
+                    mode: NetMode::Nat,
+                    mac,
+                    ssh_port: 0,
+                    uplink: None,
+                }
+            }
+        };
+        (entry.mode, entry.uplink) = match &nic.choice {
+            NicChoice::None | NicChoice::Nat => (NetMode::Nat, None),
+            NicChoice::Bridged { ifname, .. } => (NetMode::Bridged, Some(ifname.clone())),
+            NicChoice::BridgedUnset => (NetMode::Bridged, None),
+        };
+        out.push(entry);
+    }
+    cfg.networks = out;
+    Ok(())
 }
 
 /// Set the VM's NIC to `choice`. The MAC stays the VM's own, so its DHCP leases follow it; a NAT
@@ -1086,6 +1166,60 @@ mod tests {
             fingerprint(&through(&cfg, NicChoice::Nat)),
             fingerprint(&cfg)
         );
+    }
+
+    #[test]
+    fn network_cards_after_the_first_are_added_changed_and_removed() {
+        let mut cfg = created("Cards");
+        let mut nic = |mode, uplink, n: u8| {
+            let mut e = entry(mode, uplink, 0);
+            e.mac = format!("5a:94:ef:00:00:0{n}");
+            cfg.networks.push(e);
+        };
+        nic(NetMode::Nat, None, 2);
+        nic(NetMode::Bridged, Some("en0"), 3);
+        let open = |cfg: &VmConfig| Form::from_config(cfg, &nic_choices(cfg.network(), &wifi()));
+        let same = open(&cfg).apply(&cfg, BOTH[0]).unwrap();
+        assert_eq!(fingerprint(&same), fingerprint(&cfg));
+
+        // The one in the middle goes, the last becomes NAT, and two come.
+        let mut form = open(&cfg);
+        form.more_nics.remove(0);
+        form.more_nics[0].choice = NicChoice::Nat;
+        let new = |choice| MoreNic { from: None, choice };
+        form.more_nics
+            .push(new(nic_choices(None, &wifi())[2].clone()));
+        form.more_nics.push(new(NicChoice::Nat));
+        let saved = form.apply(&cfg, BOTH[0]).unwrap();
+        assert_eq!(saved.networks.len(), 4);
+        assert_eq!(saved.networks[0].mac, cfg.networks[0].mac);
+        assert_eq!(saved.networks[1].mac, "5a:94:ef:00:00:03");
+        assert_eq!(saved.networks[1].mode, NetMode::Nat);
+        assert_eq!(saved.networks[1].uplink, None);
+        assert_eq!(saved.networks[2].uplink.as_deref(), Some("en0"));
+        let macs: std::collections::BTreeSet<_> = saved.networks.iter().map(|n| &n.mac).collect();
+        assert_eq!(macs.len(), 4, "{macs:?}");
+
+        // Off and on again, all of them come back.
+        let mut form = open(&saved);
+        form.nic = NicChoice::None;
+        let off = form.apply(&saved, BOTH[0]).unwrap();
+        assert_eq!((off.networks.len(), off.networks_in_use().len()), (3, 0));
+        let mut form = open(&off);
+        form.nic = NicChoice::Nat;
+        let on = form.apply(&off, BOTH[0]).unwrap();
+        assert_eq!(fingerprint(&on), fingerprint(&saved));
+
+        let mut form = open(&saved);
+        form.more_nics.resize(8, new(NicChoice::Nat));
+        assert!(form.apply(&saved, BOTH[0]).is_err());
+        // A suspended machine keeps the cards it was saved with.
+        let held = Caps {
+            suspended: true,
+            ..BOTH[0]
+        };
+        form.more_nics.truncate(1);
+        assert_eq!(form.apply(&saved, held).unwrap().networks.len(), 4);
     }
 
     #[test]

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-limina-exception
 // Copyright © 2026 Gustavo Noronha Silva
 
-//! The Disks section's drawings: the picture of each kind of drive, and the striped fill that
-//! stands for space a sheet is about to add.
+//! The Disks and Network sections' drawings: the picture of each kind of drive and card, and
+//! the striped fill that stands for space a sheet is about to add.
 //!
 //! They are drawn here, not taken from the system's symbols, so a drive looks like a drive and
 //! a CD like a CD at the size a row shows them. The same drawing serves both appearances: a
@@ -143,6 +143,32 @@ fn missing_badge(bounds: NSRect) {
     line((cx, cy + r * 0.5), (cx, cy + r * 0.5), width).stroke();
 }
 
+/// A network card in `r`: a light plate with a cable's socket in it, its contacts and a light.
+fn port(r: NSRect) {
+    let (x, y, w, h) = (r.origin.x, r.origin.y, r.size.width, r.size.height);
+    let radius = h * 0.16;
+    rgb(0x9a9fac).setFill();
+    round(rect(x, y, w, h), radius).fill();
+    rgb(0xdfe1e7).setFill();
+    round(rect(x, y, w, h * 0.9), radius).fill();
+    // The socket: wide, with the notch of a plug's latch under it.
+    let (sx, sw) = (x + w * 0.22, w * 0.56);
+    rgb(0x4b505d).setFill();
+    round(rect(sx, y + h * 0.18, sw, h * 0.4), 1.5).fill();
+    round(rect(sx + sw * 0.28, y + h * 0.5, sw * 0.44, h * 0.22), 1.5).fill();
+    rgb(0xe3bd62).setStroke();
+    for i in 0..5 {
+        let at = sx + sw * (0.18 + 0.16 * f64::from(i));
+        line((at, y + h * 0.24), (at, y + h * 0.36), 1.2).stroke();
+    }
+    rgb(0x34c759).setFill();
+    circle(x + w * 0.89, y + h * 0.2, (h * 0.055).max(1.3)).fill();
+    rgb(0x8d92a0).setStroke();
+    let outline = round(rect(x + 0.25, y + 0.25, w - 0.5, h - 0.5), radius);
+    outline.setLineWidth(0.5);
+    outline.stroke();
+}
+
 fn draw(what: Picture, bounds: NSRect) {
     let (w, h) = (bounds.size.width, bounds.size.height);
     // A drive is wider than tall, and sits in the middle of its picture.
@@ -155,6 +181,11 @@ fn draw(what: Picture, bounds: NSRect) {
             linked_badge(bounds);
         }
         Picture::Cd => disc(cx, cy, r),
+        Picture::Nat => port(case),
+        Picture::Bridged => {
+            port(case);
+            linked_badge(bounds);
+        }
         Picture::New => {
             let accent = NSColor::controlAccentColor();
             accent.setStroke();
@@ -168,7 +199,7 @@ fn draw(what: Picture, bounds: NSRect) {
         Picture::Missing(kind) => {
             NSColor::tertiaryLabelColor().setStroke();
             match kind {
-                Missing::Disk => {
+                Missing::Disk | Missing::Nic => {
                     let outline = round(rect(2.0, h * 0.14, w - 4.0, h * 0.72), h * 0.14);
                     dashed(&outline, 1.3);
                     outline.stroke();

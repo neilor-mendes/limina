@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-limina-exception
 // Copyright © 2026 Gustavo Noronha Silva
 
-//! The Disks section's views: the list of drives, the notice over it while the VM cannot be
-//! changed, and the sheets that add a drive and size a disk.
+//! The Disks and Network sections' views: the list of drives or network cards, the notice over it
+//! while the VM cannot be changed, and the sheets that add one, size a disk and choose a network.
 //!
-//! What they show is decided in `drives`; this only draws it. Every button sends its action to
+//! What they show is decided in `drives` and `nics`; this only draws it. Every button sends its action to
 //! the Settings window, with its drive's place in its tag.
 
 use std::cell::Cell;
@@ -17,7 +17,7 @@ use objc2::{
 use objc2_app_kit::{
     NSApplication, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSEvent, NSFont,
     NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute, NSLayoutConstraint,
-    NSResponder, NSSlider, NSStackView, NSStackViewDistribution, NSStackViewGravity,
+    NSPopUpButton, NSResponder, NSSlider, NSStackView, NSStackViewDistribution, NSStackViewGravity,
     NSTextAlignment, NSTextField, NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView,
     NSWindow, NSWindowStyleMask,
 };
@@ -27,6 +27,8 @@ use objc2_foundation::{
 
 use super::drive_art::{Art, Hatch};
 use super::drives::{self, Act, Bar, GB, Picture, Row, Tone};
+use super::nics;
+use super::settings::NicChoice;
 use super::view::spacer;
 use crate::vmlib::disk_image::Image;
 
@@ -52,6 +54,8 @@ pub const OK: NSInteger = 1;
 pub const ADD_NEW: NSInteger = 1;
 pub const ADD_IMAGE: NSInteger = 2;
 pub const ADD_CD: NSInteger = 3;
+pub const ADD_NAT: NSInteger = 1;
+pub const ADD_BRIDGED: NSInteger = 2;
 
 fn rect(w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(w, h))
@@ -264,6 +268,14 @@ fn action(act: Act) -> Sel {
     }
 }
 
+fn nic_action(act: nics::Act) -> Sel {
+    match act {
+        nics::Act::Change(_) => sel!(nicChangeClicked:),
+        nics::Act::Remove(_) | nics::Act::Keep(_) => sel!(nicRemoveClicked:),
+        nics::Act::TurnOff | nics::Act::TurnOn => sel!(nicTurnClicked:),
+    }
+}
+
 fn button(
     mtm: MainThreadMarker,
     target: &AnyObject,
@@ -323,7 +335,7 @@ fn number(mtm: MainThreadMarker, place: usize, dim: bool) -> Retained<NSView> {
 }
 
 /// The two small buttons that move a row one place up or down.
-fn movers(mtm: MainThreadMarker, target: &AnyObject, row: &Row, place: usize) -> Retained<NSView> {
+fn movers(mtm: MainThreadMarker, target: &AnyObject, row: &Line, place: usize) -> Retained<NSView> {
     let v = column(mtm, NSLayoutAttribute::CenterX, 3.0);
     for (name, action, able, tip) in [
         (
@@ -356,10 +368,66 @@ fn movers(mtm: MainThreadMarker, target: &AnyObject, row: &Row, place: usize) ->
     Retained::into_super(v)
 }
 
+/// A row as it is drawn, for a drive or a network card.
+struct Line<'a> {
+    picture: Picture,
+    name: &'a str,
+    /// The most room the name takes.
+    name_w: f64,
+    note: Option<&'a (String, Tone)>,
+    bar: Option<Bar>,
+    detail: &'a str,
+    /// Each button's title, its action and its tag.
+    buttons: Vec<(&'static str, Sel, usize)>,
+    up: bool,
+    down: bool,
+    tip: String,
+}
+
+impl<'a> Line<'a> {
+    fn drive(row: &'a Row) -> Self {
+        Line {
+            picture: row.picture,
+            name: &row.name,
+            name_w: 190.0,
+            note: row.note.as_ref(),
+            bar: row.bar,
+            detail: &row.detail,
+            buttons: row
+                .acts
+                .iter()
+                .map(|a| (a.title(), action(*a), a.place()))
+                .collect(),
+            up: row.up,
+            down: row.down,
+            tip: row.path.display().to_string(),
+        }
+    }
+
+    fn nic(row: &'a nics::Row) -> Self {
+        Line {
+            picture: row.picture,
+            name: &row.name,
+            name_w: 210.0,
+            note: row.note.as_ref(),
+            bar: None,
+            detail: &row.detail,
+            buttons: row
+                .acts
+                .iter()
+                .map(|a| (a.title(), nic_action(*a), a.place()))
+                .collect(),
+            up: false,
+            down: false,
+            tip: format!("{}\n{}", row.name, row.detail),
+        }
+    }
+}
+
 fn row_view(
     mtm: MainThreadMarker,
     target: &AnyObject,
-    row: &Row,
+    row: &Line,
     place: usize,
     numbered: bool,
     dim: bool,
@@ -376,17 +444,18 @@ fn row_view(
     let pic = picture(mtm, row.picture, 34.0);
     let text = column(mtm, NSLayoutAttribute::Leading, 4.0);
     let top = line(mtm, NSLayoutAttribute::FirstBaseline, 8.0);
-    let name = label(mtm, &row.name, 13.0, true);
+    let name = label(mtm, row.name, 13.0, true);
     name.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingMiddle);
     name.widthAnchor()
-        .constraintLessThanOrEqualToConstant(190.0)
+        .constraintLessThanOrEqualToConstant(row.name_w)
         .setActive(true);
     add(&top, &name);
-    if let Some((words, tone)) = &row.note {
+    if let Some((words, tone)) = row.note {
         let note = label(mtm, words, 11.0, false);
         let colour = match tone {
             Tone::Pending | Tone::First => pending_colour(),
             Tone::Bad => NSColor::systemRedColor(),
+            Tone::Quiet => NSColor::secondaryLabelColor(),
         };
         note.setTextColor(Some(&colour));
         note.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
@@ -399,7 +468,7 @@ fn row_view(
         let full = if numbered { BAR_NUMBERED_W } else { BAR_W };
         add(&text, &bar(mtm, b, full));
     }
-    let detail = small(mtm, &row.detail);
+    let detail = small(mtm, row.detail);
     // Where a row is short of room it is the words that give way, never a button: the detail
     // loses its end, then the note beside the name.
     detail.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
@@ -416,14 +485,8 @@ fn row_view(
     add(&h, &pic);
     add(&h, &text);
     add(&h, &spacer(mtm));
-    for act in &row.acts {
-        let b = button(
-            mtm,
-            target,
-            act.title(),
-            action(*act),
-            act.place() as NSInteger,
-        );
+    for (title, action, tag) in &row.buttons {
+        let b = button(mtm, target, title, *action, *tag as NSInteger);
         b.setContentCompressionResistancePriority_forOrientation(
             1000.0,
             objc2_app_kit::NSLayoutConstraintOrientation::Horizontal,
@@ -433,7 +496,7 @@ fn row_view(
     if row.up || row.down {
         add(&h, &movers(mtm, target, row, place));
     }
-    h.setToolTip(Some(&NSString::from_str(&row.path.display().to_string())));
+    h.setToolTip(Some(&NSString::from_str(&row.tip)));
     Retained::into_super(h)
 }
 
@@ -602,28 +665,28 @@ impl DragList {
     }
 }
 
-/// The list: one row per drive in a card, or a line saying there are none. Under it, while
-/// the order can be changed, what the order is and how to change it.
-pub fn list(
+/// The rows in a card, or a line saying there are none.
+fn rows_card(
     mtm: MainThreadMarker,
     target: &AnyObject,
-    rows: &[Row],
+    rows: &[Line],
+    none: &str,
     dim: bool,
 ) -> Retained<NSView> {
     let all = column(mtm, NSLayoutAttribute::Leading, 0.0);
     if rows.is_empty() {
-        let none = line(mtm, NSLayoutAttribute::CenterY, 0.0);
-        none.setEdgeInsets(NSEdgeInsets {
+        let empty = line(mtm, NSLayoutAttribute::CenterY, 0.0);
+        empty.setEdgeInsets(NSEdgeInsets {
             top: 16.0,
             left: 16.0,
             bottom: 16.0,
             right: 16.0,
         });
-        sized(&none, Some(LIST_W), None);
-        add(&none, &small(mtm, "No disks or CD-ROM drives."));
-        add(&all, &none);
+        sized(&empty, Some(LIST_W), None);
+        add(&empty, &small(mtm, none));
+        add(&all, &empty);
     }
-    // With one drive there is no order to show.
+    // One alone needs no number.
     let numbered = rows.len() > 1;
     for (i, row) in rows.iter().enumerate() {
         if i > 0 {
@@ -633,8 +696,20 @@ pub fn list(
         }
         add(&all, &row_view(mtm, target, row, i, numbered, dim));
     }
-    let boxed = Retained::into_super(card(mtm, &all, &NSColor::controlBackgroundColor()));
-    if !numbered {
+    Retained::into_super(card(mtm, &all, &NSColor::controlBackgroundColor()))
+}
+
+/// The list: one row per drive in a card, or a line saying there are none. Under it, while
+/// the order can be changed, what the order is and how to change it.
+pub fn list(
+    mtm: MainThreadMarker,
+    target: &AnyObject,
+    rows: &[Row],
+    dim: bool,
+) -> Retained<NSView> {
+    let lines: Vec<Line> = rows.iter().map(Line::drive).collect();
+    let boxed = rows_card(mtm, target, &lines, "No disks or CD-ROM drives.", dim);
+    if rows.len() < 2 {
         return boxed;
     }
     let movable = rows.iter().any(|r| r.up || r.down);
@@ -650,6 +725,30 @@ pub fn list(
         }
     };
     add(&whole, &small(mtm, about));
+    Retained::into_super(whole)
+}
+
+/// The network cards, one row each as the drives have them, and under them what the first is.
+pub fn nic_list(
+    mtm: MainThreadMarker,
+    target: &AnyObject,
+    rows: &[nics::Row],
+    dim: bool,
+) -> Retained<NSView> {
+    let lines: Vec<Line> = rows.iter().map(Line::nic).collect();
+    let boxed = rows_card(mtm, target, &lines, "No network cards.", dim);
+    if rows.len() < 2 {
+        return boxed;
+    }
+    let whole = column(mtm, NSLayoutAttribute::Leading, 8.0);
+    add(&whole, &boxed);
+    add(
+        &whole,
+        &small(
+            mtm,
+            "Only 1 can have the SSH port. Turning it off turns them all off.",
+        ),
+    );
     Retained::into_super(whole)
 }
 
@@ -674,13 +773,24 @@ pub fn notice(mtm: MainThreadMarker, strong: &str, rest: &str) -> Retained<NSVie
     Retained::into_super(card(mtm, &h, &NSColor::controlBackgroundColor()))
 }
 
-/// The Add button over the list.
+/// The Add button over the drives.
 pub fn add_button(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSButton> {
-    let b = button(mtm, target, "Add…", sel!(driveAddClicked:), 0);
+    let about = "A new empty disk, a disk image you already have, or a CD or installer image.";
+    adds(mtm, target, sel!(driveAddClicked:), about)
+}
+
+/// What the Add button over the network cards adds.
+pub const NIC_ADD_ABOUT: &str = "Another network card, with NAT or bridged.";
+
+/// The Add button over the network cards.
+pub fn nic_add_button(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSButton> {
+    adds(mtm, target, sel!(nicAddClicked:), NIC_ADD_ABOUT)
+}
+
+fn adds(mtm: MainThreadMarker, target: &AnyObject, does: Sel, about: &str) -> Retained<NSButton> {
+    let b = button(mtm, target, "Add…", does, 0);
     b.setBezelColor(Some(&NSColor::controlAccentColor()));
-    b.setToolTip(Some(&NSString::from_str(
-        "A new empty disk, a disk image you already have, or a CD or installer image.",
-    )));
+    b.setToolTip(Some(&NSString::from_str(about)));
     b
 }
 
@@ -787,13 +897,7 @@ fn choice(
 /// The sheet that asks what to add. It ends with [`ADD_NEW`], [`ADD_IMAGE`], [`ADD_CD`] or
 /// [`CANCEL`].
 pub fn add_sheet(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSWindow> {
-    let all = column(mtm, NSLayoutAttribute::Leading, 16.0);
-    let head = line(mtm, NSLayoutAttribute::CenterY, 8.0);
-    add(&head, &label(mtm, "What do you want to add?", 15.0, true));
-    add(&head, &spacer(mtm));
-    add(&head, &sheet_button(mtm, target, "Cancel", CANCEL));
-    let cards = line(mtm, NSLayoutAttribute::Top, 12.0);
-    for (what, title, about, code) in [
+    let what = [
         (
             Picture::New,
             "New disk",
@@ -812,8 +916,38 @@ pub fn add_sheet(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSWindow
             "An ISO file, read only",
             ADD_CD,
         ),
-    ] {
-        add(&cards, &choice(mtm, target, what, title, about, code));
+    ];
+    ask_sheet(mtm, target, &what)
+}
+
+/// The sheet that asks what network card to add. It ends with [`ADD_NAT`], [`ADD_BRIDGED`] or
+/// [`CANCEL`].
+pub fn nic_add_sheet(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSWindow> {
+    let what = [
+        (Picture::Nat, "NAT", "Shares this Mac's connection", ADD_NAT),
+        (
+            Picture::Bridged,
+            "Bridged",
+            "An address of its own on a network this Mac is on",
+            ADD_BRIDGED,
+        ),
+    ];
+    ask_sheet(mtm, target, &what)
+}
+
+fn ask_sheet(
+    mtm: MainThreadMarker,
+    target: &AnyObject,
+    what: &[(Picture, &str, &str, NSInteger)],
+) -> Retained<NSWindow> {
+    let all = column(mtm, NSLayoutAttribute::Leading, 16.0);
+    let head = line(mtm, NSLayoutAttribute::CenterY, 8.0);
+    add(&head, &label(mtm, "What do you want to add?", 15.0, true));
+    add(&head, &spacer(mtm));
+    add(&head, &sheet_button(mtm, target, "Cancel", CANCEL));
+    let cards = line(mtm, NSLayoutAttribute::Top, 12.0);
+    for (what, title, about, code) in what {
+        add(&cards, &choice(mtm, target, *what, title, about, *code));
     }
     add(&all, &head);
     add(&all, &cards);
@@ -821,6 +955,134 @@ pub fn add_sheet(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSWindow
         .constraintEqualToAnchor(&cards.widthAnchor())
         .setActive(true);
     sheet(mtm, &all)
+}
+
+/// The sheet that says what network a card is on and, for the first one, its SSH port. It ends
+/// with [`OK`] or [`CANCEL`].
+pub struct NicSheet {
+    pub window: Retained<NSWindow>,
+    /// The SSH port. The Settings window is its delegate, and tells [`NicSheet::show`].
+    pub port: Option<Retained<NSTextField>>,
+    popup: Retained<NSPopUpButton>,
+    about: Retained<NSTextField>,
+    ok: Retained<NSButton>,
+    choices: Vec<NicChoice>,
+}
+
+impl NicSheet {
+    /// `choices` with the one at `at` chosen; `held`: the VM is suspended, and only its port can
+    /// change. `go` is what the button that takes it says.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        mtm: MainThreadMarker,
+        target: &AnyObject,
+        title: &str,
+        go: &str,
+        choices: Vec<NicChoice>,
+        at: usize,
+        port: Option<&str>,
+        held: bool,
+    ) -> Self {
+        let all = column(mtm, NSLayoutAttribute::Leading, 14.0);
+        let head = line(mtm, NSLayoutAttribute::CenterY, 14.0);
+        let what = match choices.get(at) {
+            Some(NicChoice::Nat) => Picture::Nat,
+            _ => Picture::Bridged,
+        };
+        add(&head, &picture(mtm, what, 44.0));
+        add(&head, &label(mtm, title, 15.0, true));
+        add(&all, &head);
+
+        let popup = NSPopUpButton::initWithFrame_pullsDown(
+            NSPopUpButton::alloc(mtm),
+            rect(260.0, 26.0),
+            false,
+        );
+        for choice in &choices {
+            popup.addItemWithTitle(&NSString::from_str(&choice.title()));
+        }
+        popup.selectItemAtIndex(at as isize);
+        popup.setEnabled(!held);
+        // SAFETY: standard target/action wiring; the Settings window implements the action.
+        unsafe {
+            popup.setTarget(Some(target));
+            popup.setAction(Some(sel!(nicSheetChanged:)));
+        }
+        sized(&popup, Some(SHEET_W - 92.0), None);
+        let named = |name: &str, views: &[&NSView]| {
+            let h = line(mtm, NSLayoutAttribute::FirstBaseline, 12.0);
+            let name = label(mtm, name, 13.0, false);
+            name.setAlignment(NSTextAlignment::Right);
+            sized(&name, Some(80.0), None);
+            add(&h, &name);
+            for view in views {
+                add(&h, view);
+            }
+            h
+        };
+        add(&all, &named("Network", &[&popup]));
+        let port = port.map(|port| {
+            let field = NSTextField::textFieldWithString(&NSString::from_str(port), mtm);
+            sized(&field, Some(70.0), None);
+            let note = small(mtm, "0 = automatic");
+            add(&all, &named("SSH port", &[&field, &note]));
+            field
+        });
+        let about = NSTextField::wrappingLabelWithString(&NSString::from_str(""), mtm);
+        about.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+        about.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        about.setPreferredMaxLayoutWidth(SHEET_W);
+        // Room for the longest of them, so the sheet keeps its size as the choice changes.
+        sized(&about, Some(SHEET_W), Some(60.0));
+        add(&all, &about);
+
+        let buttons = line(mtm, NSLayoutAttribute::CenterY, 8.0);
+        sized(&buttons, Some(SHEET_W), None);
+        let ok = sheet_button(mtm, target, go, OK);
+        add(&buttons, &spacer(mtm));
+        add(&buttons, &sheet_button(mtm, target, "Cancel", CANCEL));
+        add(&buttons, &ok);
+        add(&all, &buttons);
+
+        let made = NicSheet {
+            window: sheet(mtm, &all),
+            port,
+            popup,
+            about,
+            ok,
+            choices,
+        };
+        made.show();
+        made
+    }
+
+    /// The network chosen, and the port where this card has one to type.
+    pub fn chosen(&self) -> Option<(NicChoice, Option<String>)> {
+        let at = usize::try_from(self.popup.indexOfSelectedItem()).ok()?;
+        let choice = self.choices.get(at)?.clone();
+        let port = self.port.as_ref().filter(|_| choice == NicChoice::Nat);
+        let port = port.map(|f| f.stringValue().to_string());
+        port.as_deref()
+            .is_none_or(nics::is_port)
+            .then_some((choice, port))
+    }
+
+    /// Say what the choice does, and let the button go ahead only with what can be taken.
+    pub fn show(&self) {
+        let at = usize::try_from(self.popup.indexOfSelectedItem()).unwrap_or(0);
+        let choice = self.choices.get(at);
+        if let Some(port) = &self.port {
+            port.setEnabled(choice == Some(&NicChoice::Nat));
+        }
+        let valid = self.chosen().is_some();
+        self.ok.setEnabled(valid);
+        let words = match choice {
+            Some(_) if !valid => "An SSH port is a number up to 65535, or 0 for automatic.".into(),
+            Some(choice) => nics::about(choice, self.port.is_some()),
+            None => String::new(),
+        };
+        self.about.setStringValue(&NSString::from_str(&words));
+    }
 }
 
 /// What a size sheet is sizing.

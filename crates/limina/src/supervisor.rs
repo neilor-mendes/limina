@@ -960,6 +960,7 @@ pub fn spawn_worker(spec: &WorkerSpec, inherit_fds: &[i32]) -> Result<Spawned> {
         args.push("--balloon-free-page-reporting".into());
     }
     crate::page_reporting::note_spawn(spec.suspend_state_file.as_deref());
+    crate::guest_system::note_spawn(spec.suspend_state_file.as_deref());
     let mem_layout = spec
         .mem
         .layout(resumed.then(|| record.as_ref().and_then(|r| r.mem_layout)));

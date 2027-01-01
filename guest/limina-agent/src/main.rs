@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use limina_proto::{
     CHANNEL_CONTROL, CHANNEL_FIDO, CONTROL_PORT, CpuPressure, CpuSampler, CpuTarget, FidoReport,
-    Heartbeat, Hello, MemPressure, Message, PowerProfileMsg, read_message, write_message,
+    Heartbeat, Hello, MemPressure, Message, PowerProfileMsg, System, read_message, write_message,
 };
 
 mod fido;
@@ -192,6 +192,29 @@ enum End {
     Disconnected,
 }
 
+/// What the distribution calls itself, for the host's list of VMs.
+fn system() -> Option<System> {
+    ["/etc/os-release", "/usr/lib/os-release"]
+        .iter()
+        .find_map(|p| std::fs::read_to_string(p).ok())
+        .and_then(|text| parse_os_release(&text))
+}
+
+/// `NAME` and `VERSION_ID` out of an os-release file (os-release(5)).
+fn parse_os_release(text: &str) -> Option<System> {
+    let value = |key: &str| {
+        let line = text
+            .lines()
+            .find_map(|l| l.trim().strip_prefix(key)?.strip_prefix('='))?;
+        let bare = line.trim().trim_matches(['"', '\'']);
+        (!bare.is_empty()).then(|| bare.chars().take(128).collect::<String>())
+    };
+    Some(System {
+        name: value("NAME")?,
+        version: value("VERSION_ID"),
+    })
+}
+
 /// One vsock connect attempt to `CID_HOST:port`.
 fn connect_once(port: u32) -> Option<File> {
     unsafe {
@@ -237,6 +260,7 @@ fn serve(stream: &mut File, power: &power::ProfileWatcher) -> std::io::Result<En
                 "powerprofile".to_string(),
             ],
             pagesize,
+            system: system(),
         }),
     )?;
 
@@ -600,5 +624,23 @@ mod cli_tests {
         assert_eq!(run(&["--nope"]), Some(2));
         assert_eq!(run(&["serve"]), Some(2));
         assert_eq!(run(&["--version=1"]), Some(2));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn os_release_gives_the_name_and_the_version() {
+        let debian = "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nNAME=\"Debian GNU/Linux\"\n\
+                      VERSION_ID=\"13\"\nVERSION=\"13 (trixie)\"\n";
+        let system = parse_os_release(debian).unwrap();
+        assert_eq!(system.name, "Debian GNU/Linux");
+        assert_eq!(system.version.as_deref(), Some("13"));
+        let fedora = parse_os_release("NAME='Fedora Linux'\nVERSION_ID=45\n").unwrap();
+        assert_eq!(fedora.version.as_deref(), Some("45"));
+        assert_eq!(parse_os_release("NAME=Arch\n").unwrap().version, None);
+        assert_eq!(parse_os_release("ID=x\nVERSION_ID=1\n"), None);
     }
 }

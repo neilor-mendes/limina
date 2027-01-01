@@ -149,18 +149,22 @@ pub fn blocked_line(row: &VmRow) -> Option<String> {
 }
 
 /// The card's configuration, in two lines so a card two abreast need not cut it short:
-/// "4 vCPU · up to 12 GB", then "64 GB disk · shared network". A broken bundle says why, once.
+/// "Debian 13 · 4 vCPU · up to 12 GB", then "64 GB disk · shared network". A broken bundle says why, once.
 pub fn config_lines(row: &VmRow) -> [String; 2] {
     if row.broken {
         return [row.summary.clone(), String::new()];
     }
-    configuration(
+    let [compute, rest] = configuration(
         row.cpus,
         row.mem_max_mib,
         row.disk_capacity,
         &row.network,
         row.windowed,
-    )
+    );
+    match &row.system {
+        Some(system) => [format!("{system} · {compute}"), rest],
+        None => [compute, rest],
+    }
 }
 
 fn configuration(
@@ -174,10 +178,6 @@ fn configuration(
     if mem_max_mib > 0 {
         compute.push(format!("up to {}", mib(mem_max_mib)));
     }
-    // On the shorter line: the second is the one a card two abreast cuts.
-    if !windowed {
-        compute.push("headless".into());
-    }
     let mut rest = Vec::new();
     if disk_capacity > 0 {
         rest.push(format!("{} disk", bytes(disk_capacity)));
@@ -188,6 +188,10 @@ fn configuration(
         Network::Bridged(on) if on.is_empty() => "bridged".into(),
         Network::Bridged(on) => format!("bridged {on}"),
     });
+    // Not on the first line, which the system's name makes the one a card two abreast cuts.
+    if !windowed {
+        rest.push("headless".into());
+    }
     [compute.join(" · "), rest.join(" · ")]
 }
 
@@ -550,14 +554,22 @@ mod tests {
         assert_eq!(
             configuration(4, 8192, 40 << 30, &Network::Shared, false),
             [
-                "4 vCPU · up to 8.0 GB · headless".to_string(),
-                "40 GB disk · shared network".to_string()
+                "4 vCPU · up to 8.0 GB".to_string(),
+                "40 GB disk · shared network · headless".to_string()
             ]
         );
         assert_eq!(
             configuration(2, 0, 0, &Network::Bridged("en0".into()), true)[1],
             "bridged en0"
         );
+    }
+
+    #[test]
+    fn a_card_begins_with_the_system_once_it_is_known() {
+        let mut row = VmRow::for_test();
+        assert!(config_lines(&row)[0].starts_with("4 vCPU"));
+        row.system = Some("Debian 13".into());
+        assert_eq!(config_lines(&row)[0], "Debian 13 · 4 vCPU · up to 12 GB");
     }
 
     #[test]

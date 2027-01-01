@@ -96,14 +96,18 @@ const MORE_NETWORKS: [&str; crate::vmlib::schema::MAX_NETWORKS - 1] = [
 
 /// The configuration section: what the machine is, a row each.
 pub fn configuration(row: &VmRow) -> Vec<(&'static str, String)> {
-    let mut rows = vec![(
+    let mut rows = Vec::new();
+    if let Some(system) = &row.system {
+        rows.push(("System", system.clone()));
+    }
+    rows.push((
         "Processors",
         if row.cpus == 1 {
             "1 vCPU".to_string()
         } else {
             format!("{} vCPU", row.cpus)
         },
-    )];
+    ));
     if row.mem_max_mib > 0 {
         rows.push(("Memory", format!("up to {}", cards::mib(row.mem_max_mib))));
     }
@@ -637,6 +641,7 @@ mod tests {
             ]
         );
         let headless = VmRow {
+            system: Some("Debian 13".into()),
             windowed: false,
             network: Network::None,
             more_networks: vec![
@@ -653,6 +658,7 @@ mod tests {
         };
         let c = configuration(&headless);
         assert!(!c.iter().any(|(k, _)| *k == "Memory"), "{c:?}");
+        assert_eq!(c[0], ("System", "Debian 13".into()));
         assert!(c.contains(&("Display", "Headless".into())));
         assert!(c.contains(&("Disk", "—".into())));
         assert!(c.contains(&("Network", "None".into())));

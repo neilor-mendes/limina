@@ -37,6 +37,7 @@ fn join_as_clipboard_peer(guest: &mut Guest, name: &str) -> AgentConn {
         agent: name.into(),
         caps: vec!["clipboard".into()],
         pagesize: 4096,
+        system: None,
     }))
     .expect("sending HELLO");
     match conn.recv(Duration::from_secs(5)).expect("awaiting WELCOME") {

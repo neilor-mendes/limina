@@ -112,6 +112,20 @@ pub struct Hello {
     /// guests get the enhanced memory path).
     #[n(2)]
     pub pagesize: u64,
+    /// The system it runs in. `None` from a peer that does not say, or predates it.
+    #[n(3)]
+    pub system: Option<System>,
+}
+
+/// What a guest's os-release calls the system.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+pub struct System {
+    /// `NAME`, e.g. `Debian GNU/Linux`.
+    #[n(0)]
+    pub name: String,
+    /// `VERSION_ID`, e.g. `13`. A rolling distribution has none.
+    #[n(1)]
+    pub version: Option<String>,
 }
 
 /// Host → guest reply to [`Hello`]: the host's capability set.
@@ -1515,6 +1529,41 @@ mod tests {
         assert_eq!(FrameHeader::decode(&h.encode()).unwrap(), h);
     }
 
+    /// An agent and a host either side of the `system` field understand each other.
+    #[test]
+    fn a_hello_without_a_system_and_one_with_it_are_both_read() {
+        #[derive(Encode, Decode)]
+        struct Old {
+            #[n(0)]
+            agent: String,
+            #[n(1)]
+            caps: Vec<String>,
+            #[n(2)]
+            pagesize: u64,
+        }
+        let old = Old {
+            agent: "limina-agent/0".into(),
+            caps: vec!["vcpu".into()],
+            pagesize: 4096,
+        };
+        let new: Hello = minicbor::decode(&minicbor::to_vec(&old).unwrap()).unwrap();
+        assert_eq!((new.pagesize, new.system), (4096, None));
+        let new = Hello {
+            agent: "limina-agent/1".into(),
+            caps: vec![],
+            pagesize: 16384,
+            system: Some(System {
+                name: "Arch Linux".into(),
+                version: None,
+            }),
+        };
+        let old: Old = minicbor::decode(&minicbor::to_vec(&new).unwrap()).unwrap();
+        assert_eq!(
+            (old.agent.as_str(), old.pagesize),
+            ("limina-agent/1", 16384)
+        );
+    }
+
     #[test]
     fn messages_round_trip() {
         let msgs = [
@@ -1522,6 +1571,10 @@ mod tests {
                 agent: "limina-init/0.1".into(),
                 caps: vec!["shutdown".into(), "heartbeat".into()],
                 pagesize: 16384,
+                system: Some(System {
+                    name: "Debian GNU/Linux".into(),
+                    version: Some("13".into()),
+                }),
             }),
             Message::Welcome(Welcome {
                 caps: vec!["shutdown".into()],

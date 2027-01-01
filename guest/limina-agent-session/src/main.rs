@@ -343,6 +343,7 @@ fn hello_msg(caps: &[&str]) -> Message {
         agent: format!("limina-agent-session/{}", version()),
         caps: caps.iter().map(|c| c.to_string()).collect(),
         pagesize,
+        system: None,
     })
 }
 

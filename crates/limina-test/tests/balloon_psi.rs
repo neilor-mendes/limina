@@ -119,6 +119,7 @@ fn psi_pressure_drives_the_balloon_target() {
         agent: "limina-test-psi/0".to_string(),
         caps: vec!["mempressure".to_string()],
         pagesize: 4096,
+        system: None,
     }))
     .expect("sending Hello");
     match conn.recv(Duration::from_secs(10)) {

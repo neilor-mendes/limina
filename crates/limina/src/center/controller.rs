@@ -2040,6 +2040,7 @@ impl CenterController {
                     note_alert: row.blocked.is_some(),
                     dot: &phase_colour(phase),
                     // A bundle that cannot be read has no vCPUs or network to speak of.
+                    system: row.system.as_deref().unwrap_or("—"),
                     cpus: &if row.broken {
                         "—".to_string()
                     } else {

@@ -672,6 +672,7 @@ pub fn join_control_as_agent(guest: &mut Guest, name: &str) -> Result<crate::Age
         agent: name.to_string(),
         caps: vec!["mempressure".to_string()],
         pagesize: 4096,
+        system: None,
     }))
     .context("sending Hello")?;
     match conn.recv(Duration::from_secs(10)) {

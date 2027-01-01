@@ -93,6 +93,7 @@ fn serve(stream: &mut File) -> std::io::Result<AgentEnd> {
             agent: concat!("limina-init/", env!("CARGO_PKG_VERSION")).to_string(),
             caps: vec!["heartbeat".to_string(), "shutdown".to_string()],
             pagesize,
+            system: None,
         }),
     )?;
 

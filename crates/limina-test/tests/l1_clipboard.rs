@@ -49,6 +49,7 @@ fn boot_with_clipboard_peer(pb_name: &str) -> (Guest, limina_test::AgentConn) {
         agent: "limina-test-clip/0".into(),
         caps: vec!["clipboard".into()],
         pagesize: 4096,
+        system: None,
     }))
     .expect("sending HELLO");
     match conn.recv(Duration::from_secs(5)).expect("awaiting WELCOME") {

@@ -98,6 +98,7 @@ fn pump(mut host: UnixStream, log: Option<PathBuf>) {
             None
         }
     });
+    let mut system = crate::guest_system::Console::default();
     let mut buf = [0u8; 4096];
     loop {
         let n = match host.read(&mut buf) {
@@ -105,6 +106,9 @@ fn pump(mut host: UnixStream, log: Option<PathBuf>) {
             Ok(n) => n,
         };
         let bytes = &buf[..n];
+        if let Some(name) = system.feed(bytes) {
+            crate::guest_system::console_says(&name);
+        }
         if let Some(f) = file.as_mut()
             && f.write_all(bytes).is_err()
         {

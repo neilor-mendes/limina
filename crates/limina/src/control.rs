@@ -1432,6 +1432,9 @@ fn serve_agent(mut stream: UnixStream, inner: &Inner, pending: Pending) -> std::
         hello.caps,
         hello.pagesize
     );
+    if let Some(s) = &hello.system {
+        crate::guest_system::agent_says(&s.name, s.version.as_deref());
+    }
     write_message(
         &mut stream,
         CHANNEL_CONTROL,
@@ -1870,6 +1873,7 @@ mod tests {
                 agent: "test-agent/0".into(),
                 caps: vec![],
                 pagesize: 4096,
+                system: None,
             });
             if write_message(&mut s, CHANNEL_CONTROL, &hello).is_err() {
                 return false;
@@ -1896,6 +1900,7 @@ mod tests {
                 agent: "test-agent/0".into(),
                 caps: caps.iter().map(|c| c.to_string()).collect(),
                 pagesize: 4096,
+                system: None,
             }),
         )
         .unwrap();
@@ -1976,6 +1981,7 @@ mod tests {
                 agent: "test-agent/0".into(),
                 caps: vec!["vcpu".into()],
                 pagesize: 16384,
+                system: None,
             }),
         )
         .unwrap();
@@ -2092,6 +2098,7 @@ mod tests {
                 agent: "test-agent/0".into(),
                 caps: vec!["vcpu".into()],
                 pagesize: 16384,
+                system: None,
             }),
         )
         .unwrap();
@@ -2222,6 +2229,7 @@ mod tests {
                 agent: "test-agent/0".into(),
                 caps: vec!["vcpu".into()],
                 pagesize: 16384,
+                system: None,
             }),
         )
         .unwrap();

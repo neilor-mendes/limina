@@ -119,6 +119,11 @@ pub fn learn(qga: Arc<Qga>) {
                 let Ok(os) = qga.call("guest-get-osinfo", None, ASK_WITHIN) else {
                     continue;
                 };
+                // The same answer names the system.
+                let text = |key: &str| os.get(key).and_then(|v| v.as_str());
+                if let Some(name) = text("name") {
+                    crate::guest_system::agent_says(name, text("version-id"));
+                }
                 let Some(release) = os.get("kernel-release").and_then(|v| v.as_str()) else {
                     return;
                 };

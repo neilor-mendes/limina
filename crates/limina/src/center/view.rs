@@ -179,6 +179,7 @@ pub const LIST_INSET: f64 = 6.0;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Col {
     State,
+    System,
     Cpus,
     Memory,
     Cpu,
@@ -190,6 +191,7 @@ impl Col {
     fn title(self) -> &'static str {
         match self {
             Col::State => "State",
+            Col::System => "System",
             Col::Cpus => "vCPU",
             Col::Memory => "Memory held",
             Col::Cpu => "CPU",
@@ -202,6 +204,7 @@ impl Col {
     fn width(self) -> f64 {
         match self {
             Col::State => 146.0,
+            Col::System => 90.0,
             Col::Cpus => 44.0,
             Col::Memory => 116.0,
             Col::Cpu => 52.0,
@@ -217,8 +220,17 @@ fn columns(level: usize) -> &'static [Col] {
     match level {
         0 | 1 => &[Col::State, Col::Memory],
         2 => &[Col::State, Col::Cpus, Col::Memory, Col::Cpu],
+        3 => &[
+            Col::State,
+            Col::System,
+            Col::Cpus,
+            Col::Memory,
+            Col::Cpu,
+            Col::Disk,
+        ],
         _ => &[
             Col::State,
+            Col::System,
             Col::Cpus,
             Col::Memory,
             Col::Cpu,
@@ -237,10 +249,10 @@ const NAME_MIN: f64 = 118.0;
 const NOTE_INDENT: f64 = 17.0;
 
 /// How many of the list's columns fit `width` points of the Machines view (its margins, the box
-/// and the rows' inset included): 3 for all of them, down to 1.
+/// and the rows' inset included): 4 for all of them, down to 1.
 pub fn list_level(width: f64, margins: f64) -> usize {
     let chrome = margins + 2.0 * 6.0 + 2.0 * LIST_INSET;
-    (2..=3)
+    (2..=4)
         .rev()
         .find(|&level| {
             let cols = columns(level);
@@ -261,6 +273,7 @@ pub struct ListRow<'a> {
     pub note: Option<&'a str>,
     pub note_alert: bool,
     pub dot: &'a NSColor,
+    pub system: &'a str,
     pub cpus: &'a str,
     pub held: &'a str,
     pub cpu: &'a str,
@@ -347,6 +360,12 @@ pub fn list_row(mtm: MainThreadMarker, row: &ListRow, level: usize, more: &NSBut
         level,
         |c| match c {
             Col::State => cell(mtm, &[&dot, &state], Some(c.width())),
+            Col::System => {
+                let system = label(mtm, row.system, 12.0, false);
+                // A long name is cut; the whole of it is a hover away.
+                system.setToolTip(Some(&NSString::from_str(row.system)));
+                cell(mtm, &[&system], Some(c.width()))
+            }
             Col::Cpus => cell(mtm, &[&label(mtm, row.cpus, 12.0, false)], Some(c.width())),
             Col::Memory => held.clone(),
             Col::Cpu => cell(mtm, &[&cpu], Some(c.width())),
@@ -784,6 +803,8 @@ mod tests {
     #[test]
     fn a_narrower_list_keeps_fewer_columns() {
         // The first launch's 1000-point window, less the sidebar, shows every column.
+        assert_eq!(list_level(916.0, 40.0), 4);
+        assert_eq!(list_level(915.0, 40.0), 3);
         assert_eq!(list_level(1000.0 - 180.0, 40.0), 3);
         assert_eq!(list_level(817.0, 40.0), 2);
         assert_eq!(list_level(602.0, 40.0), 2);

@@ -117,6 +117,7 @@ fn allocation_burst_survives_inflated_balloon() {
         agent: "limina-test-burst/0".to_string(),
         caps: vec!["mempressure".to_string()],
         pagesize: 4096,
+        system: None,
     }))
     .expect("sending Hello");
     match conn.recv(Duration::from_secs(10)) {

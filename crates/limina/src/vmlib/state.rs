@@ -79,6 +79,10 @@ pub struct VmState {
     /// from the kernel release its agent last named. `None` until an agent has answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_reporting: Option<bool>,
+    /// Which Linux the guest runs, as "Debian 13" (`crate::guest_system`). `None` until a boot has
+    /// shown it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -336,6 +340,11 @@ pub fn set_page_reporting(path: &Path, safe: Option<bool>) -> std::io::Result<()
     change(path, |s| s.page_reporting = safe)
 }
 
+/// Merge-save which Linux the guest runs, leaving everything else alone.
+pub fn set_system(path: &Path, name: &str) -> std::io::Result<()> {
+    change(path, |s| s.system = Some(name.to_string()))
+}
+
 /// Write the whole file, atomically. [`change`] is what a saver calls. Best-effort at the call
 /// sites: losing a window placement is not worth failing anything.
 fn save(path: &Path, state: &VmState) -> std::io::Result<()> {
@@ -394,6 +403,7 @@ mod tests {
             tap_drag: None,
             virtio_mem: None,
             page_reporting: None,
+            system: None,
         };
         save(&path, &state).unwrap();
         assert_eq!(load(&path), Some(state));
@@ -426,6 +436,7 @@ mod tests {
             tap_drag: None,
             virtio_mem: None,
             page_reporting: None,
+            system: None,
         };
         save(&path, &state).expect("a top-bit identity key must be persistable");
         assert_eq!(load(&path), Some(state));
@@ -499,6 +510,7 @@ mod tests {
                 tap_drag: None,
                 virtio_mem: None,
                 page_reporting: None,
+                system: None,
             },
         )
         .unwrap();

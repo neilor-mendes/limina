@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VmRow {
     pub bundle: bundle::VmBundle,
+    /// Which Linux it runs, as "Debian 13"; `None` until a boot has shown it.
+    pub system: Option<String>,
     /// The optional identity override, falling back to the bundle directory name.
     pub name: String,
     pub state: runtime::MachineState,
@@ -73,6 +75,7 @@ impl VmRow {
     pub fn for_test() -> Self {
         VmRow {
             bundle: bundle::VmBundle::new(std::path::Path::new("/lib/Fedora.liminavm")),
+            system: None,
             name: "Fedora".into(),
             state: runtime::MachineState::Stopped,
             summary: String::new(),
@@ -171,6 +174,7 @@ pub fn snapshot() -> Vec<VmRow> {
                             usage,
                             history: history.clone(),
                             thumbnail: thumbnail.clone(),
+                            system: crate::guest_system::of(&b),
                             name: b.display_name(&cfg),
                             summary: summarize(&cfg),
                             disks: disks_line(&b, &cfg),
@@ -207,6 +211,7 @@ pub fn snapshot() -> Vec<VmRow> {
                             usage,
                             history,
                             thumbnail,
+                            system: None,
                             name: b.dir_name(),
                             summary: trouble.reason.clone(),
                             disks: String::new(),

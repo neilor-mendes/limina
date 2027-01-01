@@ -23,6 +23,7 @@ mod elastic_mem;
 mod fido;
 mod forward;
 mod guest_sound;
+mod guest_system;
 mod host_state;
 // macOS's own Modifier Keys configuration, which positional normalization must read past.
 mod hostmods;
@@ -1303,8 +1304,8 @@ fn cmd_ls() -> Result<()> {
         return Ok(());
     }
     answer(format_args!(
-        "{:<24} {:<24} {:>4}  {:<12} {:<6}",
-        "NAME", "STATUS", "CPUS", "MEMORY", "SSH"
+        "{:<24} {:<24} {:>4}  {:<12} {:<7}  {}",
+        "NAME", "STATUS", "CPUS", "MEMORY", "SSH", "SYSTEM"
     ))?;
     for bundle in all {
         let state = vmlib::runtime::state(&bundle);
@@ -1326,12 +1327,13 @@ fn cmd_ls() -> Result<()> {
                     None => "-".to_string(),
                 };
                 answer(format_args!(
-                    "{:<24} {:<24} {:>4}  {:<12} {:<6}",
+                    "{:<24} {:<24} {:>4}  {:<12} {:<7}  {}",
                     bundle.display_name(&cfg),
                     status,
                     cfg.hardware.cpus,
                     mem,
-                    ssh
+                    ssh,
+                    guest_system::of(&bundle).unwrap_or_else(|| "-".into())
                 ))?;
             }
             Err(e) => {

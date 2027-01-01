@@ -48,6 +48,7 @@ fn l1_silent_agent_is_reported_and_recovers() {
         agent: "limina-test-mute/0".into(),
         caps: vec![],
         pagesize: 4096,
+        system: None,
     }))
     .expect("sending HELLO");
     match conn.recv(Duration::from_secs(5)).expect("awaiting WELCOME") {

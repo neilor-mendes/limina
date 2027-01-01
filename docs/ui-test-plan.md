@@ -149,14 +149,15 @@ The card's "…" menu lists the same actions but Open Machine (double-clicking i
 enabled.
 
 **A7. List mode.** View ▸ As List (or the toolbar's list button). The machines become rows in one
-box under a header: Machine, State, vCPU, Memory held, CPU, Disk, Network, and a "…" button. A
+box under a header: Machine, State, System, vCPU, Memory held, CPU, Disk, Network, and a "…" button. System is
+the guest's distribution and release ("Debian 13"), or "—" until a boot has shown it. A
 stopped machine's memory reads "up to N GB"; a running one's "X GB of N GB", its CPU a percentage,
 both updated in place; disk reads "X of Y". The View menu ticks As List. Clicking a row selects it
 (an accent tint; the sidebar still marks Machines), double-clicking opens it, a right click or "…" gives the
 card's menu. A long
 name is cut short and nothing else in its row is: the colour square and the state stay, also after
-widening the window from its narrowest. Narrowed, the list drops Disk and Network (below a ~1000-point window), then vCPU and
-CPU, and the columns stay lined up with the header at every width; the window stops at 740 points.
+widening the window from its narrowest. Narrowed, the list drops Network (below a ~1100-point window), then System and Disk
+(below ~1000), then vCPU and CPU, and the columns stay lined up with the header at every width; the window stops at 740 points.
 Light and dark both readable. As Cards brings the cards back.
 
 **A8. Find Machine.** ⌘F (Edit ▸ Find Machine) puts the cursor in the toolbar's search field.
@@ -180,7 +181,7 @@ sidebar marks that machine instead of Machines, and the window's title becomes t
 tile), a swatch in its colour and its name, its state line, and buttons: the card's main one, then
 Suspend and Settings… where they apply and differ from it, and the "…" menu. Under them,
 boxes for Memory (held on the Mac, in use by Linux, the most it can take, and a line for its
-state), CPU (a percentage of the Mac and its vCPUs), SSH, Configuration (Processors, Memory,
+state), CPU (a percentage of the Mac and its vCPUs), SSH, Configuration (System once known, Processors, Memory,
 Display, Disk, Network, Microphone, Location), Disks (one line each) and Shared folders (a folder and
 Read only or Read and write a line, or None). Running, the memory and CPU figures and
 the state line update in place; at rest they read "—". The SSH box's command is a button: a click

@@ -615,6 +615,7 @@ fn l2_input_inject_per_display_headless() {
         agent: "limina-test-layout/0".to_string(),
         caps: Vec::new(),
         pagesize: 4096,
+        system: None,
     }))
     .expect("sending Hello");
     conn.send(&limina_proto::Message::DisplayLayout(

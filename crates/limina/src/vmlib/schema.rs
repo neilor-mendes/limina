@@ -49,9 +49,18 @@ pub struct VmConfig {
 }
 
 impl VmConfig {
-    /// The VM's one network interface, or `None` when it has none or it is turned off.
+    /// The VM's first network interface, or `None` when it has none or its network is turned off.
+    /// It is the one with the SSH forward, and the one that moves between vmnet and limina-netd.
     pub fn network(&self) -> Option<&NetworkEntry> {
         self.networks.first().filter(|_| self.network_off.is_none())
+    }
+
+    /// Every network interface the guest gets, the first one first.
+    pub fn networks_in_use(&self) -> &[NetworkEntry] {
+        match self.network_off {
+            None => &self.networks,
+            Some(_) => &[],
+        }
     }
 
     /// Reject definitions written by a newer limina (unknown required semantics).
@@ -332,6 +341,9 @@ pub enum NetMode {
     Bridged,
 }
 
+/// The most network interfaces a VM can have.
+pub const MAX_NETWORKS: usize = 8;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetworkEntry {
     #[serde(default)]
@@ -339,8 +351,8 @@ pub struct NetworkEntry {
     /// Allocated at create (locally-administered, derived from the uuid) and stored so the VM
     /// keeps its DHCP lease, on vmnet's pool and on a LAN's, from run to run.
     pub mac: String,
-    /// Host port for the inbound SSH forward; 0 = auto-allocate from 2222 up. NAT only: a bridged
-    /// NIC keeps it, unused, for when the VM goes back to NAT.
+    /// Host port for the inbound SSH forward; 0 = auto-allocate from 2222 up. The first NIC's only,
+    /// and NAT's: a bridged NIC keeps it, unused, for when the VM goes back to NAT.
     #[serde(default)]
     pub ssh_port: u16,
     /// The host interface a bridged NIC joins (`en0`). Bridged only.

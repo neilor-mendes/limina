@@ -516,6 +516,12 @@ struct Cli {
     #[arg(long, value_parser = parse_mac_arg)]
     net_mac: Option<String>,
 
+    /// Attach another NIC, on a vmnet interface of its own: `--net-vmnet`'s mode, a comma and the
+    /// guest MAC (`bridged:en0,aa:bb:cc:dd:ee:ff`). Needs a first one (`--net`, `--net-vmnet` or
+    /// `--net-netd`), which keeps the SSH forward. Repeatable.
+    #[arg(long, value_name = "MODE,MAC", value_parser = parse_more_net)]
+    net_extra: Vec<String>,
+
     /// Seconds to wait for an orderly guest power-off before force-killing.
     #[arg(long, default_value_t = 20)]
     shutdown_grace_secs: u64,
@@ -1714,7 +1720,21 @@ impl Drop for RawTerminal {
 /// `limina address`: ask the VM's supervisor which address its guest holds.
 fn cmd_address(args: AddressArgs) -> Result<()> {
     let pid = debug_target_pid(&args.vm)?;
-    match runtime_ctl::request(pid, runtime_ctl::Request::Info)?.address {
+    let info = runtime_ctl::request(pid, runtime_ctl::Request::Info)?;
+    if !info.more_addresses.is_empty() {
+        let all = std::iter::once(&info.address).chain(&info.more_addresses);
+        for (nic, address) in (1..).zip(all) {
+            match address {
+                runtime_ctl::GuestAddress::At(ip) => answer(format_args!("{nic}  {ip}"))?,
+                runtime_ctl::GuestAddress::None => answer(format_args!("{nic}  none yet"))?,
+                runtime_ctl::GuestAddress::Failed(why) => {
+                    answer(format_args!("{nic}  did not start: {why}"))?
+                }
+            }
+        }
+        return Ok(());
+    }
+    match info.address {
         runtime_ctl::GuestAddress::At(ip) => answer(format_args!("{ip}")),
         runtime_ctl::GuestAddress::None => {
             anyhow::bail!(
@@ -1948,6 +1968,9 @@ fn cli_from_definition(
         net_vmnet: bridged.map(|ifname| format!("bridged:{ifname}")),
         net_netd: false,
         net_mac: cfg.network().map(|n| n.mac.clone()),
+        net_extra: (cfg.networks_in_use().iter().skip(1))
+            .map(more_net)
+            .collect::<Result<_>>()?,
         ssh_port,
         shutdown_grace_secs: ov.shutdown_grace_secs.unwrap_or(20),
         vmm_bin: ov.vmm_bin.clone(),
@@ -2537,7 +2560,7 @@ fn run_vm(mut cli: Cli) -> Result<()> {
         if cli.net {
             runtime_ctl::set_net_control(Some(link.clone()));
         }
-        runtime_ctl::follow_address(link.clone());
+        runtime_ctl::follow_address(0, link.clone());
         ssh_forward = Some(forward::SshForward::on_worker(
             port,
             cli.ssh_port.is_none(),
@@ -2557,7 +2580,18 @@ fn run_vm(mut cli: Cli) -> Result<()> {
         args.push(mode.clone());
         args.push("--net-mac".into());
         args.push(mac);
-        runtime_ctl::follow_address(worker_link(&mut links, "--net-control-fd"));
+        runtime_ctl::follow_address(0, worker_link(&mut links, "--net-control-fd"));
+    }
+    anyhow::ensure!(
+        cli.net_extra.is_empty() || cli.net || cli.net_vmnet.is_some() || cli.net_netd,
+        "--net-extra needs a first NIC: pass --net, --net-vmnet or --net-netd"
+    );
+    for (nic, more) in (1..).zip(&cli.net_extra) {
+        println!("vmnet NIC {}: {more}", nic + 1);
+        args.push("--net-extra".into());
+        args.push(more.clone());
+        // The worker pairs these with the NICs by their order.
+        runtime_ctl::follow_address(nic, worker_link(&mut links, "--net-extra-control-fd"));
     }
 
     // The scanout pool belongs to the DEVICE, so it is pushed here — above the windowed branch,
@@ -2985,6 +3019,31 @@ fn fingerprint_vm_label(window_title: Option<&str>) -> String {
     window_title
         .map(str::to_owned)
         .unwrap_or_else(|| "your VM".to_string())
+}
+
+/// A NIC after the first, as `--net-extra` takes it.
+fn more_net(net: &vmlib::schema::NetworkEntry) -> Result<String> {
+    use vmlib::schema::NetMode;
+    let mode = match (net.mode, &net.uplink) {
+        (NetMode::Nat, _) => "shared".to_string(),
+        (NetMode::Bridged, Some(ifname)) => format!("bridged:{ifname}"),
+        (NetMode::Bridged, None) => {
+            anyhow::bail!("a bridged [[network]] needs the host interface it joins (uplink)")
+        }
+    };
+    parse_more_net(&format!("{mode},{}", net.mac)).map_err(anyhow::Error::msg)
+}
+
+/// clap value-parser for `--net-extra`: `--net-vmnet`'s and `--net-mac`'s, with a comma between.
+fn parse_more_net(s: &str) -> Result<String, String> {
+    let (mode, mac) = s
+        .split_once(',')
+        .ok_or_else(|| format!("expected MODE,MAC, got {s:?}"))?;
+    Ok(format!(
+        "{},{}",
+        parse_vmnet_mode(mode)?,
+        parse_mac_arg(mac)?
+    ))
 }
 
 /// clap value-parser for `--net-vmnet`: `shared`, `host` or `bridged:<interface>`.
@@ -3968,12 +4027,26 @@ mod tests {
             cdroms: vec![CdromEntry {
                 path: "media.iso".into(),
             }],
-            networks: vec![NetworkEntry {
-                mode: NetMode::Nat,
-                mac: "5a:00:00:00:00:01".into(),
-                ssh_port: 2299,
-                uplink: None,
-            }],
+            networks: vec![
+                NetworkEntry {
+                    mode: NetMode::Nat,
+                    mac: "5a:00:00:00:00:01".into(),
+                    ssh_port: 2299,
+                    uplink: None,
+                },
+                NetworkEntry {
+                    mode: NetMode::Bridged,
+                    mac: "5A:00:00:00:00:02".into(),
+                    ssh_port: 2300,
+                    uplink: Some("en0".into()),
+                },
+                NetworkEntry {
+                    mode: NetMode::Nat,
+                    mac: "5a:00:00:00:00:03".into(),
+                    ssh_port: 0,
+                    uplink: None,
+                },
+            ],
             network_off: None,
             shares: vec![ShareEntry {
                 name: Some("Projects".into()),
@@ -4044,6 +4117,11 @@ mod tests {
             cli.net_mac.as_deref(),
             Some("5a:00:00:00:00:01"),
             "the persistent per-VM MAC reaches the worker"
+        );
+        assert_eq!(
+            cli.net_extra,
+            ["bridged:en0,5a:00:00:00:00:02", "shared,5a:00:00:00:00:03"],
+            "and every other interface, in the file's order"
         );
         assert!(!cli.window);
         assert!(cli.gpu_software_2d);

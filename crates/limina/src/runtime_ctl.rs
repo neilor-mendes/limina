@@ -126,8 +126,9 @@ static WINDOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 /// Whether the guest has a display whose frames this supervisor sees.
 static DISPLAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The address the guest's NIC holds, as the worker last reported it.
-static ADDRESS: Mutex<GuestAddress> = Mutex::new(GuestAddress::None);
+/// The address each of the guest's NICs holds, as the worker last reported them, the first NIC's
+/// first.
+static ADDRESSES: Mutex<Vec<GuestAddress>> = Mutex::new(Vec::new());
 
 /// The run's boot disk, canonicalized: what `limina <verb> <disk>` matches a run by.
 static DISK: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -308,14 +309,17 @@ pub struct Info {
     /// Whether the guest has a display whose frames this supervisor sees, in a window or not. A
     /// supervisor too old to say reads as none.
     pub display: bool,
-    /// The address the guest's NIC holds. A supervisor too old to say reads as none.
+    /// The address the guest's first NIC holds. A supervisor too old to say reads as none.
     pub address: GuestAddress,
+    /// What the NICs after it hold, in their order; empty with one NIC.
+    pub more_addresses: Vec<GuestAddress>,
     /// What it costs the Mac; `None` without a worker, or from a supervisor too old to say.
     pub usage: Option<Usage>,
 }
 
 impl Info {
     fn current() -> Self {
+        let mut addresses = lock(&ADDRESSES).clone().into_iter();
         Info {
             ssh_port: lock(&FORWARD).as_ref().map(SshForward::port),
             parked: PARKED.load(std::sync::atomic::Ordering::SeqCst),
@@ -324,7 +328,8 @@ impl Info {
             suspending: crate::supervisor::suspend_requested(),
             windowed: WINDOWED.load(std::sync::atomic::Ordering::SeqCst),
             display: DISPLAY.load(std::sync::atomic::Ordering::SeqCst),
-            address: lock(&ADDRESS).clone(),
+            address: addresses.next().unwrap_or_default(),
+            more_addresses: addresses.collect(),
             usage: *lock(&USAGE),
         }
     }
@@ -353,6 +358,9 @@ impl Info {
         } else {
             lines.push("mem-held-mib none".into());
         }
+        for (nic, address) in (2..).zip(&self.more_addresses) {
+            lines.push(format!("address-{nic} {}", address.word()));
+        }
         lines
     }
 
@@ -375,6 +383,16 @@ impl Info {
             self.display = v.trim() == "yes";
         } else if let Some(v) = line.strip_prefix("address ") {
             self.address = GuestAddress::parse(v);
+        } else if let Some((nic, v)) = line
+            .strip_prefix("address-")
+            .and_then(|l| l.split_once(' '))
+            .and_then(|(nic, v)| Some((nic.parse::<usize>().ok()?.checked_sub(2)?, v)))
+            .filter(|(nic, _)| *nic < crate::vmlib::schema::MAX_NETWORKS)
+        {
+            if self.more_addresses.len() <= nic {
+                self.more_addresses.resize(nic + 1, GuestAddress::None);
+            }
+            self.more_addresses[nic] = GuestAddress::parse(v);
         } else if let Some(v) = line.strip_prefix("mem-held-mib ") {
             // `none`: the worker is gone, and with it whatever usage a watcher last folded in.
             match v.trim().parse() {
@@ -430,20 +448,27 @@ pub fn forward_port_for_spawn() -> Option<u16> {
     Some(forward.port())
 }
 
-/// Publish the address the guest's NIC holds (and tell every watcher). A change is printed too, as
-/// the SSH forward's port is: the VM log then says it without asking.
-pub fn set_address(address: GuestAddress) {
-    let mut now = lock(&ADDRESS);
-    if *now == address {
+/// Publish the address a NIC of the guest holds, 0 being the first (and tell every watcher). A
+/// change is printed too, as the SSH forward's port is: the VM log then says it without asking.
+pub fn set_address(nic: usize, address: GuestAddress) {
+    let mut all = lock(&ADDRESSES);
+    if all.len() <= nic {
+        all.resize(nic + 1, GuestAddress::None);
+    }
+    if all[nic] == address {
         return;
     }
+    let which = match nic {
+        0 => String::new(),
+        n => format!(" (NIC {})", n + 1),
+    };
     match &address {
-        GuestAddress::At(ip) => println!("guest address: {ip}"),
-        GuestAddress::Failed(why) => println!("guest network failed: {why}"),
+        GuestAddress::At(ip) => println!("guest address{which}: {ip}"),
+        GuestAddress::Failed(why) => println!("guest network failed{which}: {why}"),
         GuestAddress::None => {}
     }
-    *now = address;
-    drop(now);
+    all[nic] = address;
+    drop(all);
     push();
 }
 
@@ -453,14 +478,16 @@ const ADDRESS_RETRY: Duration = Duration::from_millis(500);
 /// Follow the address the guest's NIC holds, over the worker's network control link, for the
 /// rest of the run: each worker the supervisor starts behind the link is followed in turn, and the
 /// address is none between them.
-pub fn follow_address(link: Endpoint) {
+pub fn follow_address(nic: usize, link: Endpoint) {
+    // Said to be there before it holds anything.
+    set_address(nic, GuestAddress::None);
     let spawned = std::thread::Builder::new()
         .name("guest-address".into())
         .spawn(move || {
             loop {
                 if let Ok(stream) = link.connect() {
-                    let _ = follow_worker(&stream);
-                    set_address(GuestAddress::None);
+                    let _ = follow_worker(nic, &stream);
+                    set_address(nic, GuestAddress::None);
                 }
                 std::thread::sleep(ADDRESS_RETRY);
             }
@@ -471,11 +498,11 @@ pub fn follow_address(link: Endpoint) {
 }
 
 /// Watch one worker's NIC until the worker goes away.
-fn follow_worker(stream: &UnixStream) -> std::io::Result<()> {
+fn follow_worker(nic: usize, stream: &UnixStream) -> std::io::Result<()> {
     (&*stream).write_all(b"watch\n")?;
     for line in BufReader::new(stream).lines() {
         if let Some(v) = line?.strip_prefix("address ") {
-            set_address(GuestAddress::parse(v));
+            set_address(nic, GuestAddress::parse(v));
         }
     }
     Ok(())
@@ -1308,6 +1335,10 @@ pub(crate) mod tests {
                 windowed: false,
                 display: true,
                 address: GuestAddress::At(Ipv4Addr::new(192, 168, 13, 77)),
+                more_addresses: vec![
+                    GuestAddress::None,
+                    GuestAddress::At(Ipv4Addr::new(10, 0, 0, 7)),
+                ],
                 usage: None,
             },
             Info {
@@ -1319,6 +1350,7 @@ pub(crate) mod tests {
                 windowed: true,
                 display: false,
                 address: GuestAddress::None,
+                more_addresses: Vec::new(),
                 usage: None,
             },
             Info {
@@ -1332,6 +1364,7 @@ pub(crate) mod tests {
                 address: GuestAddress::Failed(
                     "vmnet_start_interface failed with VMNET_NOT_AUTHORIZED (1010)".into(),
                 ),
+                more_addresses: Vec::new(),
                 usage: None,
             },
         ] {

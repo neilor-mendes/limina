@@ -349,6 +349,24 @@ Not covered: a guest that resumes with another address, since nothing sent to th
 sockets, and a move between vmnet and netd or onto a fresh interface (§3.4, §3.5), which cuts
 connections the same way.
 
+### 3.7 More than one network card
+
+A VM has up to eight (`MAX_NETWORKS`), each a `[[network]]` in `vm.toml` and a `--net-extra` to the
+worker. The usual second one is bridged: NAT for the way out and the SSH forward, and an address on
+the LAN beside it.
+
+The first is the one this chapter is about: it has the SSH forward, moves between vmnet and netd, and
+its connections are ended by a suspend. One after it is a vmnet interface and nothing more. Under a VPN
+that takes vmnet's route, a second NAT card has no way out until the VPN goes, and what the guest had
+open through it waits out its own timeout after a resume.
+
+The cards after the first are attached last, so a VM with one has the layout it always had. The guest
+sees them change as it sees any device change: a session is refused without the cards it was saved with.
+`limina address` names each card's address, numbered, when there is more than one.
+
+Tried with Debian 13's own kernel (6.12): a NAT and a bridged card both lease, and both carry on with
+their addresses after a suspend and a resume; eight NAT cards each lease.
+
 ## 4. Host VPNs and other software
 
 vmnet shared mode's NAT is the host's pf, so a host VPN can break it in ways user-mode NAT is immune

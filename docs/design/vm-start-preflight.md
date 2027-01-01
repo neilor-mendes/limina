@@ -71,8 +71,10 @@ Stat-only: cheap enough to run across the whole library on the center's 1 s refr
 | `hardware.memory` parses as a size | Blocker |
 | `network[0].ssh_port` is 0 or ≥ `SSH_PORT_MIN` | Blocker |
 | `ssh_port` set with no `[[network]]` | Blocker |
-| more than one `[[network]]` (only the first is used) | **Warning** |
-| bridged `uplink` named and present on this Mac | Blocker |
+| a `[[network]]` while `[network_off]` is there (none is used) | **Warning** |
+| more than 8 `[[network]]` | Blocker |
+| two `[[network]]` with one `mac` | Blocker |
+| each bridged `uplink` named and present on this Mac | Blocker |
 | each `[[share]]`: path is absolute, §3.5 | Blocker |
 | each `[[share]]`: exists, is a directory, root is not a symlink | Blocker |
 | `boot.firmware`, when configured, exists | Blocker |

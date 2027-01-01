@@ -40,7 +40,7 @@ use crate::vmlib::state::SavedDisk;
 use crate::vmlib::{
     bundle::VmBundle,
     runtime,
-    schema::{NetMode, NetworkEntry, VmConfig},
+    schema::{self, NetMode, NetworkEntry, VmConfig},
 };
 
 /// How much work a caller is willing to pay for.
@@ -83,7 +83,10 @@ pub enum Code {
     MemoryUnparsable,
     SshPortTooLow,
     SshPortInUse,
+    /// The network is off, and vm.toml lists interfaces all the same.
     NetworksIgnored,
+    TooManyNetworks,
+    MacTwice,
     UplinkUnnamed,
     UplinkMissing,
     UplinkNotBridgeable,
@@ -593,24 +596,41 @@ fn check_network(cfg: &VmConfig, depth: Depth, out: &mut Vec<Finding>) {
             .with_remedy("turn the network on in Settings…, or remove [network_off]"),
         );
     }
-    let Some(net) = cfg.network() else {
+    let nets = cfg.networks_in_use();
+    if nets.len() > schema::MAX_NETWORKS {
+        out.push(Finding::blocker(
+            Code::TooManyNetworks,
+            "network",
+            format!(
+                "a machine can have {} network interfaces, and vm.toml has {}",
+                schema::MAX_NETWORKS,
+                nets.len()
+            ),
+        ));
+    }
+    for (n, net) in nets.iter().enumerate() {
+        // Two with one address take each other's packets.
+        if nets[..n]
+            .iter()
+            .any(|o| o.mac.eq_ignore_ascii_case(&net.mac))
+        {
+            out.push(
+                Finding::blocker(
+                    Code::MacTwice,
+                    "network.mac",
+                    format!("two network interfaces have the MAC address {}", net.mac),
+                )
+                .with_remedy("give each [[network]] in vm.toml its own"),
+            );
+        }
+        if net.mode == NetMode::Bridged {
+            check_uplink(net, depth, out);
+        }
+    }
+    // Only the first has the SSH forward.
+    let Some(net) = nets.first().filter(|n| n.mode == NetMode::Nat) else {
         return;
     };
-    let more = cfg.networks.len() - 1;
-    if more > 0 {
-        out.push(
-            Finding::warning(
-                Code::NetworksIgnored,
-                "network",
-                format!("a machine has one network interface: the first [[network]] is used, and {more} more ignored"),
-            )
-            .with_remedy("remove the others from vm.toml"),
-        );
-    }
-    if net.mode == NetMode::Bridged {
-        check_uplink(net, depth, out);
-        return;
-    }
     if net.ssh_port != 0 && net.ssh_port < crate::forward::SSH_PORT_MIN {
         out.push(Finding::blocker(
             Code::SshPortTooLow,
@@ -1011,20 +1031,36 @@ mod tests {
     }
 
     #[test]
-    fn a_second_network_is_said_to_be_ignored() {
+    fn every_network_is_checked_and_none_is_ignored() {
         let _g = env_lock();
         let (lib, bundle, mut cfg) = startable("pf-networks");
-        let ignored = |cfg: &VmConfig| {
-            codes(&check(&bundle, cfg, Depth::Cheap)).contains(&Code::NetworksIgnored)
-        };
-        assert!(!ignored(&cfg));
+        let found = |cfg: &VmConfig| codes(&check(&bundle, cfg, Depth::Cheap));
+        let usual = found(&cfg);
         cfg.networks.push(cfg.networks[0].clone());
-        assert!(ignored(&cfg));
+        assert!(found(&cfg).contains(&Code::MacTwice));
+        cfg.networks[1].mac = "5a:00:00:00:00:02".into();
+        cfg.networks[1].ssh_port = 80; // Without a forward, nothing of it is bound.
+        assert_eq!(found(&cfg), usual);
+        cfg.networks[1].mode = NetMode::Bridged;
+        assert!(found(&cfg).contains(&Code::UplinkUnnamed));
+        cfg.networks[1].uplink = Some("en99".into());
+        assert!(found(&cfg).contains(&Code::UplinkMissing));
         // Off is off, whatever else is listed.
-        cfg.network_off = Some(cfg.networks.remove(0));
-        assert!(ignored(&cfg));
-        assert!(cfg.network().is_none());
-        assert!(config_blockers(&check(&bundle, &cfg, Depth::Cheap)).is_empty());
+        let mut off = cfg.clone();
+        off.network_off = Some(off.networks.remove(0));
+        assert!(found(&off).contains(&Code::NetworksIgnored));
+        assert!(off.network().is_none() && off.networks_in_use().is_empty());
+        assert!(config_blockers(&check(&bundle, &off, Depth::Cheap)).is_empty());
+        let first = cfg.networks[0].clone();
+        let nth = |n: usize| {
+            let mut net = first.clone();
+            net.mac = format!("5a:00:00:00:01:{n:02x}");
+            net
+        };
+        cfg.networks = (0..schema::MAX_NETWORKS).map(nth).collect();
+        assert_eq!(found(&cfg), usual);
+        cfg.networks.push(nth(99));
+        assert!(found(&cfg).contains(&Code::TooManyNetworks));
         unsafe { std::env::remove_var("LIMINA_VM_LIBRARY") };
         std::fs::remove_dir_all(&lib).ok();
     }

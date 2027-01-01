@@ -260,8 +260,13 @@ fn build_resources(
     let net = spec
         .net
         .as_ref()
-        .map(|net| net_device(net, connections))
+        .map(|net| net_device("eth0", net, connections))
         .transpose()?;
+    // The connections a suspend ends are the first NIC's: a guest's way out is on that one, and
+    // what it has open through another NAT waits out its own timeout after a resume.
+    let more_nets = (spec.more_nets.iter().zip(1..))
+        .map(|(net, n)| net_device(&format!("eth{n}"), net, None))
+        .collect::<Result<Vec<_>>>()?;
     if net.is_some() {
         // `KRUN_DHCP=1` drives libkrun's *own* guest init (the L1/krun-guest path). A stock
         // Fedora guest ignores it and runs DHCP via NetworkManager against vmnet's or netd's
@@ -462,7 +467,7 @@ fn build_resources(
     if let Some(vsock) = vsock {
         devices.add(vsock);
     }
-    if let Some(net) = net {
+    for net in net.into_iter().chain(more_nets) {
         devices.add(net);
     }
 
@@ -785,11 +790,15 @@ fn vsock_device(vsock: &VsockSpec) -> Result<VsockDevice> {
     Ok(device.timesync(false))
 }
 
-/// Attach the guest's NIC. Every backend connects lazily, when the guest activates the device
+/// One of the guest's NICs, called `id` on the host. Every backend connects lazily, when the guest activates the device
 /// during boot: a vmnet interface started in this process, a limina-netd this process spawns, or
 /// both under the switch. Each is read on the way for the guest's lease ([`lease`]), which the
 /// control link reports to the supervisor, and for its `connections`.
-fn net_device(net: &NetSpec, connections: Option<&Arc<Connections>>) -> Result<NetDevice> {
+fn net_device(
+    id: &str,
+    net: &NetSpec,
+    connections: Option<&Arc<Connections>>,
+) -> Result<NetDevice> {
     let mac = net.mac.unwrap_or(NET_GUEST_MAC);
     let lease = lease::Lease::new(mac);
     let read = |build: ExternalBackend| {
@@ -827,14 +836,8 @@ fn net_device(net: &NetSpec, connections: Option<&Arc<Connections>>) -> Result<N
                 })
             });
             // vmnet hands over its own header, so the device's checksum flag has no say.
-            NetDevice::new_external(
-                "eth0",
-                read(build),
-                mac,
-                NET_VMNET_FEATURES,
-                NetFlags::empty(),
-            )
-            .map_err(|e| anyhow!("virtio-net (vmnet): {e:?}"))
+            NetDevice::new_external(id, read(build), mac, NET_VMNET_FEATURES, NetFlags::empty())
+                .map_err(|e| anyhow!("virtio-net (vmnet): {e:?}"))
         }
         NetBackend::Netd(spec) => {
             let exe = netd::netd_exe().context("locating limina-netd")?;
@@ -843,7 +846,7 @@ fn net_device(net: &NetSpec, connections: Option<&Arc<Connections>>) -> Result<N
             serve(Some(forwards.clone()), None)?;
             // netd sets each frame's header itself, so the device's checksum flag has no say.
             NetDevice::new_external(
-                "eth0",
+                id,
                 read(netd::backend(exe, forwards)),
                 mac,
                 NET_NETD_FEATURES,
@@ -864,7 +867,7 @@ fn net_device(net: &NetSpec, connections: Option<&Arc<Connections>>) -> Result<N
             serve(Some(forwards.clone()), Some(control.clone()))?;
             // vmnet and netd each set their frames' headers, so the device's flag has no say.
             let device = NetDevice::new_external(
-                "eth0",
+                id,
                 read(switch::backend(exe, forwards, control.clone())),
                 mac,
                 NET_VMNET_FEATURES,
@@ -1633,6 +1636,7 @@ mod tests {
             display: None,
             input: None,
             net: None,
+            more_nets: Vec::new(),
             battery: false,
             snd: false,
             mic: false,

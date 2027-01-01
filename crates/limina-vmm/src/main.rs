@@ -440,6 +440,15 @@ struct Cli {
     #[arg(long)]
     net_mac: Option<String>,
 
+    /// Another NIC, on a vmnet interface of its own: `--net-vmnet`'s mode, a comma and the guest
+    /// MAC. Needs a first NIC. Repeatable.
+    #[arg(long, value_name = "MODE,MAC", value_parser = parse_more_net)]
+    net_extra: Vec<(VmnetMode, [u8; 6])>,
+
+    /// The control link of each `--net-extra`, in their order: `watch` only.
+    #[arg(long)]
+    net_extra_control_fd: Vec<i32>,
+
     /// fd of the keyboard event socket (supervisor→worker). Enables the virtio-keyboard.
     /// Requires --input-ptr-fd (the pointer comes as a pair).
     #[arg(long, requires = "input_ptr_fd")]
@@ -628,6 +637,14 @@ fn lock_writable_disks(disks: &[DiskSpec]) -> Result<Vec<std::fs::File>> {
 }
 
 /// Parse `aa:bb:cc:dd:ee:ff` into MAC bytes.
+/// A `--net-extra`: `MODE,MAC`.
+fn parse_more_net(s: &str) -> Result<(VmnetMode, [u8; 6])> {
+    let (mode, mac) = s
+        .split_once(',')
+        .ok_or_else(|| anyhow::anyhow!("another NIC is MODE,MAC, got {s:?}"))?;
+    Ok((mode.parse()?, parse_mac(mac)?))
+}
+
 fn parse_mac(s: &str) -> Result<[u8; 6]> {
     let mut mac = [0u8; 6];
     let parts: Vec<&str> = s.split(':').collect();
@@ -1000,6 +1017,23 @@ fn run(cli: Cli) -> Result<()> {
         control: cli.net_control_fd.map(ListenAt::Link),
     });
 
+    anyhow::ensure!(
+        net.is_some() || cli.net_extra.is_empty(),
+        "--net-extra needs a first NIC"
+    );
+    anyhow::ensure!(
+        cli.net_extra_control_fd.len() <= cli.net_extra.len(),
+        "more --net-extra-control-fd than --net-extra"
+    );
+    let mut controls = cli.net_extra_control_fd.into_iter().map(ListenAt::Link);
+    let more_nets = (cli.net_extra.into_iter())
+        .map(|(mode, mac)| NetSpec {
+            backend: NetBackend::Vmnet(mode),
+            mac: Some(mac),
+            control: controls.next(),
+        })
+        .collect();
+
     let spec = VmSpec {
         cpus: cli.cpus,
         ram_mib: cli.ram_mib,
@@ -1030,6 +1064,7 @@ fn run(cli: Cli) -> Result<()> {
         display,
         input,
         net,
+        more_nets,
         battery: !cli.no_battery,
         snd: !cli.no_snd,
         mic: cli.mic,
@@ -1113,6 +1148,21 @@ mod tests {
         // Never zero — zero means "no cap" to the renderer, so the degenerate input must
         // not silently disable enforcement.
         assert!(default_gpu_mem_budget_mib(0) > 0);
+    }
+
+    #[test]
+    fn another_nic_names_its_mode_and_its_mac() {
+        let (mode, mac) = parse_more_net("bridged:en0,5a:94:ef:e4:0c:ee").unwrap();
+        assert!(matches!(mode, VmnetMode::Bridged(on) if on == "en0"));
+        assert_eq!(mac[5], 0xee);
+        for bad in [
+            "shared",
+            "bridged:en0",
+            "lan,5a:94:ef:e4:0c:ee",
+            "shared,5a",
+        ] {
+            assert!(parse_more_net(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

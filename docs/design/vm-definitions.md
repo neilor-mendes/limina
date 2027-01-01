@@ -78,11 +78,16 @@ ro   = false
 [[cdrom]]
 path = "installer.iso"
 
-[[network]]                     # only the first is used
+[[network]]                     # up to 8; more on those after the first below
 mode     = "nat"                # nat (vmnet shared, limina-netd fallback) | bridged
 # uplink = "en0"                # bridged: the host interface it joins (no SSH forward)
 mac      = "5a:94:ef:e4:0c:ee"  # derived from the uuid at create; stable across runs
 ssh_port = 0                    # 0 = auto-allocate from 2222
+
+# [[network]]                   # another card: nat (vmnet shared alone) or bridged. No SSH
+# mode = "bridged"              # forward, and no move to limina-netd when vmnet cannot serve
+# uplink = "en0"
+# mac = "5a:94:ef:e4:0c:ef"     # its own; two alike stop the start
 
 # [network_off]                 # the interface of a VM whose network is off, same keys: kept so
                                 # that turning it on brings back its MAC, port and uplink.

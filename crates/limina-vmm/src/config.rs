@@ -160,7 +160,7 @@ pub enum DisplaySink {
     },
 }
 
-/// The guest's network interface, presented as `eth0`.
+/// A network interface of the guest.
 #[derive(Debug, Clone)]
 pub struct NetSpec {
     pub backend: NetBackend,
@@ -314,6 +314,8 @@ pub struct VmSpec {
     pub input: Option<InputSpec>,
     /// Optional user-mode NAT NIC (M3). None = no network.
     pub net: Option<NetSpec>,
+    /// NICs after `net`, on the bus after every other device.
+    pub more_nets: Vec<NetSpec>,
     /// Mirror the host battery into the guest (virtio-i2c SBS battery). Even when
     /// true the device only attaches if the host actually has a battery (or
     /// `LIMINA_BATTERY_FAKE` is set) — desktops correctly show none.

@@ -153,7 +153,7 @@ pub fn reach(bundle: &VmBundle, cfg: &VmConfig) -> Vec<Reach> {
     if cfg.hardware.snd && cfg.hardware.mic {
         found.insert(Reach::Microphone);
     }
-    if let Some(net) = cfg.network().filter(|n| n.mode == NetMode::Bridged) {
+    for net in (cfg.networks_in_use().iter()).filter(|n| n.mode == NetMode::Bridged) {
         found.insert(Reach::Bridged {
             uplink: net.uplink.clone().unwrap_or_default(),
         });
@@ -608,6 +608,29 @@ mod tests {
         assert_eq!(ask(&b), None);
         lib.stranger("mic = true\n");
         assert_eq!(ask(&b).unwrap().reach, [Reach::Microphone]);
+    }
+
+    #[test]
+    fn every_bridged_interface_is_asked_about() {
+        let lib = Lib::new("bridged-twice");
+        let b = lib.stranger("");
+        let mut cfg = b.load().unwrap();
+        let net = |mode, uplink: Option<&str>| crate::vmlib::schema::NetworkEntry {
+            mode,
+            mac: "5a:00:00:00:00:01".into(),
+            ssh_port: 0,
+            uplink: uplink.map(Into::into),
+        };
+        cfg.networks = vec![net(NetMode::Nat, None), net(NetMode::Bridged, Some("en7"))];
+        let asked = |cfg: &VmConfig| {
+            let on = Reach::Bridged {
+                uplink: "en7".into(),
+            };
+            reach(&b, cfg).contains(&on)
+        };
+        assert!(asked(&cfg));
+        cfg.network_off = Some(cfg.networks.remove(0));
+        assert!(!asked(&cfg), "its network is off");
     }
 
     #[test]

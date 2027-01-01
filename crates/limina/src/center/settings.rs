@@ -852,7 +852,7 @@ pub fn nic_index(current: Option<&NetworkEntry>, choices: &[NicChoice]) -> isize
 pub fn apply_nic(cfg: &mut VmConfig, choice: NicChoice, ssh_port: u16) {
     let (mode, uplink) = match choice {
         NicChoice::None => {
-            // The first is the one there is: any other is ignored, and stays as written.
+            // Any other stays as written, and is off with it.
             if cfg.network().is_some() {
                 cfg.network_off = Some(cfg.networks.remove(0));
             }

@@ -103,6 +103,8 @@ class Texts:
 def component_version(c):
     if "keg" in c:
         return os.path.basename(os.path.realpath(c["keg"]))
+    if "version" in c:
+        return c["version"]
     if "version_file" in c:
         with open(c["version_file"]) as f:
             return f.read().strip()

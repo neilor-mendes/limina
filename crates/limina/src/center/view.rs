@@ -273,7 +273,8 @@ pub struct ListRow<'a> {
     pub note: Option<&'a str>,
     pub note_alert: bool,
     pub dot: &'a NSColor,
-    pub system: &'a str,
+    /// What it runs, if that is known.
+    pub system: Option<&'a str>,
     pub cpus: &'a str,
     pub held: &'a str,
     pub cpu: &'a str,
@@ -345,6 +346,7 @@ pub fn list_row(mtm: MainThreadMarker, row: &ListRow, level: usize, more: &NSBut
     let swatch = label(mtm, "■", 11.0, false);
     swatch.setTextColor(Some(&tint(row.colour)));
     keep_whole(&swatch);
+    let logo = super::distro::view(mtm, row.system, 14.0);
     let name = label(mtm, row.name, 13.0, true);
     let dot = label(mtm, "●", 10.0, false);
     dot.setTextColor(Some(row.dot));
@@ -356,14 +358,14 @@ pub fn list_row(mtm: MainThreadMarker, row: &ListRow, level: usize, more: &NSBut
     let held = cell(mtm, &[&held_value], Some(Col::Memory.width()));
     let cells = line(
         mtm,
-        cell(mtm, &[&swatch, &name], None),
+        cell(mtm, &[&swatch, &logo, &name], None),
         level,
         |c| match c {
             Col::State => cell(mtm, &[&dot, &state], Some(c.width())),
             Col::System => {
-                let system = label(mtm, row.system, 12.0, false);
+                let system = label(mtm, row.system.unwrap_or("—"), 12.0, false);
                 // A long name is cut; the whole of it is a hover away.
-                system.setToolTip(Some(&NSString::from_str(row.system)));
+                system.setToolTip(row.system.map(NSString::from_str).as_deref());
                 cell(mtm, &[&system], Some(c.width()))
             }
             Col::Cpus => cell(mtm, &[&label(mtm, row.cpus, 12.0, false)], Some(c.width())),

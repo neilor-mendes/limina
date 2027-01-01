@@ -22,6 +22,7 @@ mod capture;
 pub(crate) mod cards;
 mod controller;
 mod disks_view;
+mod distro;
 mod drive_art;
 mod drives;
 mod layout;

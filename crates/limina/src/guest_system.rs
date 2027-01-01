@@ -46,6 +46,8 @@ const KNOWN: &[(&str, &str, bool)] = &[
     ("AlmaLinux", "AlmaLinux", true),
     ("Oracle Linux Server", "Oracle Linux", true),
     ("Amazon Linux", "Amazon Linux", true),
+    ("SUSE Linux Enterprise Server", "SLES", true),
+    ("SLES", "SLES", true),
     ("openSUSE Leap", "openSUSE Leap", true),
     ("openSUSE Tumbleweed", "openSUSE Tumbleweed", false),
     // Its banner has the kernel's version where others have their own.
@@ -53,17 +55,26 @@ const KNOWN: &[(&str, &str, bool)] = &[
     ("Arch Linux", "Arch Linux", false),
     ("Manjaro ARM", "Manjaro", false),
     ("Manjaro Linux", "Manjaro", false),
+    ("EndeavourOS", "EndeavourOS", false),
     ("Alpine Linux", "Alpine Linux", true),
     ("Kali GNU/Linux", "Kali Linux", false),
     ("Devuan GNU/Linux", "Devuan", true),
     ("Raspbian GNU/Linux", "Raspbian", true),
     ("Linux Mint", "Linux Mint", true),
     ("Pop!_OS", "Pop!_OS", true),
+    ("Zorin OS", "Zorin OS", true),
+    ("elementary OS", "elementary OS", true),
     ("NixOS", "NixOS", true),
     ("Gentoo Linux", "Gentoo", false),
     ("Gentoo", "Gentoo", false),
     ("Void", "Void Linux", false),
 ];
+
+/// The names this gives the distributions it knows.
+#[cfg(test)]
+pub fn known_names() -> impl Iterator<Item = &'static str> {
+    KNOWN.iter().map(|&(_, short, _)| short)
+}
 
 /// The entry of [`KNOWN`] that `text` begins with, and what follows it.
 fn known(text: &str) -> Option<(&'static str, bool, &str)> {

@@ -1794,7 +1794,8 @@ impl CenterController {
                 dot.setTextColor(Some(&phase_colour(self.phase(row))));
                 view::keep_whole(&dot);
                 let name = view::label(mtm, &row.name, 13.0, false);
-                let line = view::stack(mtm, false, 6.0, &[&dot, &name]);
+                let logo = super::distro::view(mtm, row.system.as_deref(), 14.0);
+                let line = view::stack(mtm, false, 6.0, &[&dot, &logo, &name]);
                 let pick = Pick::new(mtm, self, Target::Details(i), &line, 4.0);
                 pick.setToolTip(Some(&NSString::from_str(&cards::state_line(
                     self.phase(row),
@@ -2040,7 +2041,7 @@ impl CenterController {
                     note_alert: row.blocked.is_some(),
                     dot: &phase_colour(phase),
                     // A bundle that cannot be read has no vCPUs or network to speak of.
-                    system: row.system.as_deref().unwrap_or("—"),
+                    system: row.system.as_deref(),
                     cpus: &if row.broken {
                         "—".to_string()
                     } else {
@@ -2098,7 +2099,9 @@ impl CenterController {
         let name = view::label(mtm, &row.name, 14.0, true);
         let state = view::secondary(mtm, "", 12.0);
         view::keep_whole(&state);
-        let title = view::stack(mtm, false, 8.0, &[&name, &state]);
+        let logo = super::distro::view(mtm, row.system.as_deref(), 16.0);
+        let title = view::stack(mtm, false, 8.0, &[&logo, &name, &state]);
+        title.setCustomSpacing_afterView(6.0, &logo);
         let [compute, rest] = cards::config_lines(row);
         let blocked = cards::blocked_line(row);
         let rest_label = view::secondary(mtm, blocked.as_deref().unwrap_or(&rest), 11.5);

@@ -240,7 +240,8 @@ pub fn build(
     let swatch = view::label(mtm, "■", 16.0, false);
     swatch.setTextColor(Some(&view::tint(row.colour)));
     let name = view::label(mtm, &row.name, 20.0, true);
-    let title = view::stack(mtm, false, 8.0, &[&swatch, &name]);
+    let logo = super::distro::view(mtm, row.system.as_deref(), 20.0);
+    let title = view::stack(mtm, false, 8.0, &[&swatch, &logo, &name]);
     let state = view::secondary(mtm, "", 13.0);
     let head = view::stack(mtm, true, 6.0, &[&title, &state]);
     if let Some(t) = &cards::blocked_line(row) {

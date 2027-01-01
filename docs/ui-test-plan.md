@@ -150,7 +150,9 @@ enabled.
 
 **A7. List mode.** View ▸ As List (or the toolbar's list button). The machines become rows in one
 box under a header: Machine, State, System, vCPU, Memory held, CPU, Disk, Network, and a "…" button. System is
-the guest's distribution and release ("Debian 13"), or "—" until a boot has shown it. A
+the guest's distribution and release ("Debian 13"), or "—" until a boot has shown it. Its logo is
+before the machine's name here, on its card, in the sidebar and on its Overview: a penguin for a Linux
+without one, a plain display while the system is not known, each visible in light and dark. A
 stopped machine's memory reads "up to N GB"; a running one's "X GB of N GB", its CPU a percentage,
 both updated in place; disk reads "X of Y". The View menu ticks As List. Clicking a row selects it
 (an accent tint; the sidebar still marks Machines), double-clicking opens it, a right click or "…" gives the

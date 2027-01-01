@@ -13,7 +13,7 @@
 #
 # `files` are read verbatim at generation time; `{rust_sysroot}` expands to `rustc --print
 # sysroot`. The version comes from `keg` (a Homebrew opt link, resolved to its Cellar
-# version), `version_file`, `pin` (a third_party/manifest.toml table's rev), or `rustc`.
+# version), `version_file`, `version` itself, `pin` (a third_party/manifest.toml table's rev), or `rustc`.
 
 [[component]]
 name = "Mesa (KosmicKrisp, zink, EGL, GLES, gallium)"
@@ -92,4 +92,12 @@ url = "https://www.rust-lang.org"
 license = "MIT OR Apache-2.0"
 files = ["{rust_sysroot}/share/doc/rust/COPYRIGHT-library.html"]
 rustc = true
+claims = []
+
+[[component]]
+name = "Logos of Linux distributions (Simple Icons)"
+url = "https://simpleicons.org"
+license = "CC0-1.0, and each logo's own"
+files = ["assets/distros/NOTICE.txt"]
+version = "16.42.0"
 claims = []

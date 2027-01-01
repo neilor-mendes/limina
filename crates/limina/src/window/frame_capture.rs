@@ -167,7 +167,8 @@ pub(crate) fn source() -> Source {
 /// Why a run with no [`Source`] refuses every capture, and how to get one.
 pub(crate) fn no_source() -> String {
     "this VM shows the supervisor none of its frames: it has no window, and a headless run hands \
-     them over only when started with --headless-capture (or LIMINA_HEADLESS_CAPTURE=1). The \
+     them over only when started with --headless-capture (or LIMINA_HEADLESS_CAPTURE=1), or from \
+     a definition with `offscreen = true` under [display]. The \
      worker's display sink is chosen when it launches, so capture cannot be turned on at runtime"
         .to_string()
 }

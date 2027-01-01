@@ -1899,13 +1899,19 @@ fn cli_from_definition(
         virtio_console_input: None,
         window,
         display_capture: None,
-        headless_capture: false,
+        // `[display] offscreen`: the definition's own choice, so it is there at every start, as the
+        // VM's snapshots need.
+        headless_capture: cfg.display.is_offscreen(),
         // Read only on the headless path (`supervisor::run`): a windowed run wires its own
         // devices, so this never changes a windowed VM's device set.
-        input: cfg.hardware.input,
+        input: cfg.hardware.input || cfg.display.is_offscreen(),
         // Dynamic-mode first-boot fallback only; the real initial size is derived per
-        // display mode (and remembered state) in run_vm's windowed branch.
-        display_size: "1280x800".into(),
+        // display mode (and remembered state) in run_vm's windowed branch. Without a window there is
+        // no screen to follow, and a fixed size is the only one a definition can ask for.
+        display_size: match cfg.display.resolution {
+            vmlib::schema::DisplayResolution::Fixed(w, h) if !window => format!("{w}x{h}"),
+            _ => "1280x800".into(),
+        },
         // Managed VMs do not size the pool yet; that becomes a `vm.toml` setting with the slot
         // model. `LIMINA_DISPLAY_POOL` still reaches it, which is what the spikes drive.
         display_pool: None,
@@ -2579,6 +2585,9 @@ fn run_vm(mut cli: Cli) -> Result<()> {
         cli.window || cli.display_capture.is_some(),
         cli.suspend_state_file.is_some(),
     );
+    if cli.window || headless_capture {
+        runtime_ctl::set_display();
+    }
     let display = if cli.window {
         "window"
     } else if cli.display_capture.is_some() {
@@ -3978,6 +3987,7 @@ mod tests {
             },
             display: DisplayCfg {
                 window: false,
+                offscreen: false,
                 gpu: GpuMode::Software2d,
                 resolution: DisplayResolution::Fixed(1600, 1000),
                 on_window_close: vmlib::schema::WindowCloseAction::Suspend,
@@ -4143,6 +4153,45 @@ mod tests {
             DisplayResolution::Fixed(1024, 768),
             "the one-shot override beats the definition"
         );
+    }
+
+    /// `[display] offscreen` gives a managed VM without a window a display, with the input devices
+    /// a windowed one has. It does nothing to a VM that has a window.
+    #[test]
+    fn a_managed_vm_has_a_display_without_a_window_when_its_definition_says_so() {
+        use crate::vmlib::bundle::VmBundle;
+        use crate::vmlib::schema::*;
+
+        let bundle = VmBundle::new("/lib/vm.liminavm");
+        let cfg = |display: &str| -> VmConfig {
+            toml::from_str(&format!(
+                "config_version = 1\n[identity]\nuuid = \"u\"\ncreated = \"t\"\n\
+                 [hardware]\ncpus = 1\nmemory = \"1G\"\n[display]\n{display}\n"
+            ))
+            .unwrap()
+        };
+        let cli = |display: &str, ov: &StartOverrides| {
+            let cfg = cfg_with_overrides(&cfg(display), ov);
+            cli_from_definition(&cfg, &bundle, ov).unwrap()
+        };
+        let plain = StartOverrides::default();
+
+        let none = cli("window = false", &plain);
+        assert!(!none.headless_capture && !none.input, "off by default");
+
+        let off = cli("window = false\noffscreen = true", &plain);
+        assert!(off.headless_capture && off.input && !off.window);
+        assert_eq!(off.display_size, "1280x800");
+        let sized = "window = false\noffscreen = true\nresolution = \"1920x1200\"";
+        assert_eq!(cli(sized, &plain).display_size, "1920x1200");
+
+        let windowed = cli("window = true\noffscreen = true", &plain);
+        assert!(windowed.window && !windowed.headless_capture && !windowed.input);
+        let asked = StartOverrides {
+            window: true,
+            ..Default::default()
+        };
+        assert!(!cli("window = false\noffscreen = true", &asked).headless_capture);
     }
 
     /// The boot resolution per display mode: host follows the screen (fallback on a

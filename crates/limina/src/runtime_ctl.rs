@@ -123,6 +123,8 @@ static PARKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 
 /// Whether this run has a window.
 static WINDOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether the guest has a display whose frames this supervisor sees.
+static DISPLAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The address the guest's NIC holds, as the worker last reported it.
 static ADDRESS: Mutex<GuestAddress> = Mutex::new(GuestAddress::None);
@@ -303,6 +305,9 @@ pub struct Info {
     pub suspending: bool,
     /// Whether the run has a window. A supervisor too old to say reads as none.
     pub windowed: bool,
+    /// Whether the guest has a display whose frames this supervisor sees, in a window or not. A
+    /// supervisor too old to say reads as none.
+    pub display: bool,
     /// The address the guest's NIC holds. A supervisor too old to say reads as none.
     pub address: GuestAddress,
     /// What it costs the Mac; `None` without a worker, or from a supervisor too old to say.
@@ -318,6 +323,7 @@ impl Info {
             disk_full: disk_full().is_some(),
             suspending: crate::supervisor::suspend_requested(),
             windowed: WINDOWED.load(std::sync::atomic::Ordering::SeqCst),
+            display: DISPLAY.load(std::sync::atomic::Ordering::SeqCst),
             address: lock(&ADDRESS).clone(),
             usage: *lock(&USAGE),
         }
@@ -334,6 +340,7 @@ impl Info {
             format!("disk-full {}", if self.disk_full { "yes" } else { "no" }),
             format!("suspending {}", if self.suspending { "yes" } else { "no" }),
             format!("window {}", if self.windowed { "yes" } else { "no" }),
+            format!("display {}", if self.display { "yes" } else { "no" }),
             format!("address {}", self.address.word()),
         ];
         if let Some(u) = self.usage {
@@ -364,6 +371,8 @@ impl Info {
             self.suspending = v.trim() == "yes";
         } else if let Some(v) = line.strip_prefix("window ") {
             self.windowed = v.trim() == "yes";
+        } else if let Some(v) = line.strip_prefix("display ") {
+            self.display = v.trim() == "yes";
         } else if let Some(v) = line.strip_prefix("address ") {
             self.address = GuestAddress::parse(v);
         } else if let Some(v) = line.strip_prefix("mem-held-mib ") {
@@ -640,6 +649,11 @@ fn cpu_permille(used: Duration, over: Duration, cores: u32) -> u32 {
     ((used.as_secs_f64() / wall) * 1000.0)
         .round()
         .clamp(0.0, 1000.0) as u32
+}
+
+/// Say that the guest has a display whose frames reach this supervisor. Before the first worker.
+pub fn set_display() {
+    DISPLAY.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// Say that this run has a window. Before anything can ask.
@@ -1292,6 +1306,7 @@ pub(crate) mod tests {
                 disk_full: false,
                 suspending: true,
                 windowed: false,
+                display: true,
                 address: GuestAddress::At(Ipv4Addr::new(192, 168, 13, 77)),
                 usage: None,
             },
@@ -1302,6 +1317,7 @@ pub(crate) mod tests {
                 disk_full: false,
                 suspending: true,
                 windowed: true,
+                display: false,
                 address: GuestAddress::None,
                 usage: None,
             },
@@ -1312,6 +1328,7 @@ pub(crate) mod tests {
                 disk_full: false,
                 suspending: true,
                 windowed: false,
+                display: true,
                 address: GuestAddress::Failed(
                     "vmnet_start_interface failed with VMNET_NOT_AUTHORIZED (1010)".into(),
                 ),

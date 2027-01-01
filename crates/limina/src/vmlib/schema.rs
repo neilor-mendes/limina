@@ -381,6 +381,11 @@ pub struct BootCfg {
 #[serde(default)]
 pub struct DisplayCfg {
     pub window: bool,
+    /// Without a window, give the guest a display all the same, and a keyboard and pointer: one
+    /// that is seen through `limina debug <vm> capture` and used through `limina input`, by a
+    /// program that shows it elsewhere. Its size is `resolution` when that is a fixed one, else
+    /// 1280x800. Says nothing of a VM with a window ([`Self::is_offscreen`]).
+    pub offscreen: bool,
     pub gpu: GpuMode,
     /// What resolution the guest display is driven to. See [`DisplayResolution`].
     pub resolution: DisplayResolution,
@@ -427,6 +432,7 @@ impl Default for DisplayCfg {
     fn default() -> Self {
         Self {
             window: true,
+            offscreen: false,
             gpu: GpuMode::Auto,
             resolution: DisplayResolution::default(),
             on_window_close: WindowCloseAction::default(),
@@ -435,6 +441,13 @@ impl Default for DisplayCfg {
             edge_resistance: DEFAULT_EDGE_RESISTANCE,
             metal_transport: false,
         }
+    }
+}
+
+impl DisplayCfg {
+    /// The VM runs with a display and no window.
+    pub fn is_offscreen(&self) -> bool {
+        self.offscreen && !self.window
     }
 }
 

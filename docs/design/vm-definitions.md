@@ -101,6 +101,9 @@ ro   = false
 
 [display]
 window     = true
+offscreen  = false              # without a window, a display all the same, and input devices, for
+                                # `limina debug <vm> capture` and `limina input`; its size is a
+                                # fixed `resolution`, else 1280x800
 gpu        = "auto"             # auto | software-2d
 resolution = "host"             # host | dynamic | WxH (display-modes.md)
 on_window_close = "suspend"     # suspend | shutdown | ask

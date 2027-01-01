@@ -77,6 +77,7 @@ const RULES: &[(&str, Rule)] = &[
     ("boot.order", Held("the order the drives start in")),
     ("boot.logo", Free),
     ("display.window", Held("whether it has a window")),
+    ("display.offscreen", Held("whether it has a display")),
     ("display.gpu", Held("the graphics device")),
     ("display.resolution", Kept),
     ("display.on_window_close", Free),
@@ -157,7 +158,11 @@ pub fn held(cfg: &VmConfig) -> BTreeMap<String, String> {
     }
     // What the guest gets, where that is not what the file says.
     let mut is = |key: &str, value: bool| out.insert(key.to_string(), value.to_string());
-    is("hardware.input", cfg.hardware.input || cfg.display.window);
+    is(
+        "hardware.input",
+        cfg.hardware.input || cfg.display.window || cfg.display.is_offscreen(),
+    );
+    is("display.offscreen", cfg.display.is_offscreen());
     is("hardware.mic", cfg.hardware.mic && cfg.hardware.snd);
     if let Ok(mib) = cfg.hardware.memory.max_mib() {
         out.insert("hardware.memory".into(), format!("{mib} MB"));
@@ -176,6 +181,9 @@ pub fn changed(was: &BTreeMap<String, String>, cfg: &VmConfig) -> Vec<String> {
     let mut was = was.clone();
     was.entry("boot.order".into())
         .or_insert_with(|| super::start_order::USUAL.to_string());
+    // Likewise a display without a window: there was none.
+    was.entry("display.offscreen".into())
+        .or_insert_with(|| false.to_string());
     let was = &was;
     let keys: std::collections::BTreeSet<&String> = was.keys().chain(now.keys()).collect();
     let mut out: Vec<String> = Vec::new();
@@ -379,6 +387,33 @@ mod tests {
         // A list that spells the usual order out changes nothing.
         now.boot.order = vec![cfg.disks[0].path.clone(), cfg.cdroms[0].path.clone()];
         assert_eq!(changed(&was, &now), Vec::<String>::new());
+    }
+
+    /// A display is a device. A session saved before there could be one without a window had none.
+    #[test]
+    fn a_display_without_a_window_is_held() {
+        let mut cfg = full();
+        cfg.display.window = false;
+        cfg.display.offscreen = false;
+        let was = held(&cfg);
+        let mut now = cfg.clone();
+        now.display.offscreen = true;
+        let how = changed(&was, &now);
+        assert!(
+            how.iter()
+                .any(|h| h.starts_with("whether it has a display")),
+            "{how:?}"
+        );
+        let mut older = was.clone();
+        older.remove("display.offscreen");
+        assert_eq!(changed(&older, &now), how);
+        assert_eq!(changed(&older, &cfg), Vec::<String>::new());
+
+        // With a window it says nothing, so writing it changes nothing.
+        cfg.display.window = true;
+        let was = held(&cfg);
+        cfg.display.offscreen = true;
+        assert_eq!(changed(&was, &cfg), Vec::<String>::new());
     }
 
     /// A later limina holds more settings than the one that suspended the machine did.
